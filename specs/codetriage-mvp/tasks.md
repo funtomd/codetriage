@@ -156,7 +156,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 8.1, 8.2, 8.3, 8.4, 8.5_
   - _Tests: mvp_
 
-- [ ] 12. The slice join, the two commands and the library entry
+- [~] 12. The slice join, the two commands and the library entry <!-- owner: conductor -->
   - Files: `src/core/slice.js`, `src/adapters/index.js`, `src/commands/slice.js`, `src/commands/mcp.js`, `src/index.js`, `test/slice.test.js`
   - Outputs: `src/core/slice.js`, `src/adapters/index.js`, `src/commands/slice.js`, `src/commands/mcp.js`, `src/index.js`, `test/slice.test.js`
   - Inputs: `src/core/registry.js`, `src/core/files.js`, `src/core/runtime.js`, `src/core/rank.js`, `src/core/serialise.js`, `src/consumers/html.js`, `src/consumers/mcp.js`, `src/adapters/lines/index.js`, `src/adapters/cycles/index.js`, `src/adapters/dependency-cruiser/index.js`, `src/adapters/jscpd/index.js`, `src/adapters/python-imports/index.js`
