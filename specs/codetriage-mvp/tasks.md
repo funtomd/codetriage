@@ -73,7 +73,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 2.4_
   - _Tests: mvp_
 
-- [ ] 6. The dependency-cruiser adapter
+- [~] 6. The dependency-cruiser adapter <!-- owner: conductor -->
   - Files: `src/adapters/dependency-cruiser/index.js`, `test/adapters/dependency-cruiser.test.js`, `test/fixtures/ts-graph/src/a.js`, `test/fixtures/ts-graph/src/b.js`, `test/fixtures/ts-graph/src/c.js`, `test/fixtures/ts-graph/package.json`
   - Outputs: `src/adapters/dependency-cruiser/index.js`, `test/adapters/dependency-cruiser.test.js`, `test/fixtures/ts-graph/src/a.js`, `test/fixtures/ts-graph/src/b.js`, `test/fixtures/ts-graph/src/c.js`, `test/fixtures/ts-graph/package.json`
   - Inputs: `src/core/analyzer.js`, `src/core/guard.js`
