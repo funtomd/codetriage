@@ -185,7 +185,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 2.1, 3.1, 5.5, 6.1_
   - _Tests: mvp_
 
-- [~] 14. The pilot acceptance run on three repositories <!-- owner: conductor -->
+- [x] 14. The pilot acceptance run on three repositories
   - Files: `specs/codetriage-mvp/measurements/pilot.md`
   - Outputs: `specs/codetriage-mvp/measurements/pilot.md`
   - Inputs: `src/commands/slice.js`, `src/consumers/html.js`, `src/consumers/mcp.js`, `package.json`
