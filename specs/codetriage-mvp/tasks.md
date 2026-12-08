@@ -5,7 +5,7 @@ what it consumes and the tests that prove it. No two tasks output the same file,
 Test scope is carried per task by `_Tests:` and there is no run-wide test mode: the specification asks for one
 owning test per behaviour, boundary enumeration in the adapter tests, and no fuzz and no golden files.
 
-- [~] 1. Package manifest, CLI shell and the error model <!-- owner: conductor -->
+- [x] 1. Package manifest, CLI shell and the error model
   - Files: `package.json`, `bin/codetriage.js`, `src/cli.js`, `src/errors.js`, `test/cli.test.js`, `test/packaging.test.js`
   - Outputs: `package.json`, `bin/codetriage.js`, `src/cli.js`, `src/errors.js`, `test/cli.test.js`, `test/packaging.test.js`
   - Inputs: none
