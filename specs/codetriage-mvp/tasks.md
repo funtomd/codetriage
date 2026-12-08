@@ -61,7 +61,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 2.1, 3.1, 3.3, 6.1, 6.2_
   - _Tests: mvp_
 
-- [~] 5. The line-count adapter <!-- owner: conductor -->
+- [x] 5. The line-count adapter
   - Files: `src/adapters/lines/index.js`, `test/adapters/lines.test.js`
   - Outputs: `src/adapters/lines/index.js`, `test/adapters/lines.test.js`
   - Inputs: `src/core/analyzer.js`, `test/fixtures/walk`

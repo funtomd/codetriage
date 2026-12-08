@@ -3,6 +3,11 @@
   "owner": "conductor",
   "claimedAt": "2026-12-08T19:54:18.879Z",
   "claimCommit": "244ab7c986e0726a931cfa77509a3972873a2c2a",
-  "doneAt": null,
-  "files": []
+  "doneAt": "2026-12-08T19:54:41.005Z",
+  "files": [
+    "specs/codetriage-mvp/evidence/5.json",
+    "specs/codetriage-mvp/tasks.md",
+    "src/adapters/lines/index.js",
+    "test/adapters/lines.test.js"
+  ]
 }
