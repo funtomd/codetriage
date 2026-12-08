@@ -23,3 +23,7 @@ coverage/
 Thumbs.db
 .idea/
 .vscode/
+
+# speclevel local run state (lock + stage log); library internals, never source
+.run.json
+.run.jsonl
