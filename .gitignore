@@ -1,0 +1,25 @@
+# dependencies
+node_modules/
+.pnpm-store/
+
+# build output
+dist/
+build/
+out/
+
+# codetriage artifacts (regenerate, do not commit; commit snapshots explicitly under snapshots/)
+metrics.ndjson
+triage.html
+triage-*.html
+*.cc.json.gz
+
+# tool caches
+.cache/
+coverage/
+*.log
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
