@@ -96,7 +96,25 @@ export async function run(context) {
       const list = ranges.get(file);
       values[file] = { dup_lines: list ? unionLength(list) : 0 };
     }
-    return { status: 'ok', reason: null, values, warnings: [] };
+
+    // The clone pairs travel in the result too, so the page and the duplicates tool
+    // can show the ranges. Both endpoints must be candidate files; source text is
+    // never copied.
+    const clones = [];
+    for (const duplicate of duplicates) {
+      const first = normalise(duplicate.firstFile, rootPosix);
+      const second = normalise(duplicate.secondFile, rootPosix);
+      if (!candidates.has(first) || !candidates.has(second)) continue;
+      if (![duplicate.firstStart, duplicate.firstEnd, duplicate.secondStart, duplicate.secondEnd].every(Number.isInteger)) continue;
+      clones.push({
+        a: { path: first, start: Math.min(duplicate.firstStart, duplicate.firstEnd), end: Math.max(duplicate.firstStart, duplicate.firstEnd) },
+        b: { path: second, start: Math.min(duplicate.secondStart, duplicate.secondEnd), end: Math.max(duplicate.secondStart, duplicate.secondEnd) },
+        lines: Math.abs(duplicate.firstEnd - duplicate.firstStart) + 1,
+        tokens: Number.isInteger(duplicate.tokens) ? duplicate.tokens : 0,
+      });
+    }
+    clones.sort((x, y) => (x.a.path < y.a.path ? -1 : x.a.path > y.a.path ? 1 : 0) || (x.a.start - y.a.start) || (x.b.path < y.b.path ? -1 : x.b.path > y.b.path ? 1 : 0) || (x.b.start - y.b.start));
+    return { status: 'ok', reason: null, values, clones, warnings: [] };
   } finally {
     try {
       runtime.remove(tmp);
