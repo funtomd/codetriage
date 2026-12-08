@@ -27,3 +27,6 @@ Thumbs.db
 # speclevel local run state (lock + stage log); library internals, never source
 .run.json
 .run.jsonl
+
+# specifications are a planning artefact: they travel with the worktree, never committed
+specs/
