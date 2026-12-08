@@ -45,15 +45,15 @@ function edgesOf(modules, candidates, rootPosix) {
 export async function run(context) {
   const { runtime, root } = context;
   const windows = runtime.sep === '\\';
-  const localBin = runtime.join(root, 'node_modules', '.bin', windows ? 'dependency-cruiser.cmd' : 'dependency-cruiser');
-  const binary = runtime.exists(localBin) ? localBin : 'dependency-cruiser';
+  const localBin = runtime.join(root, 'node_modules', '.bin', windows ? 'depcruise.cmd' : 'depcruise');
+  const binary = runtime.exists(localBin) ? localBin : windows ? 'depcruise.cmd' : 'depcruise';
 
   const tmp = runtime.mkdtemp('codetriage-depcruise-');
   const reportPath = runtime.join(tmp, 'report.json');
   try {
     const result = runtime.execFile(
       binary,
-      ['--output-type', 'json', '--output-to', reportPath, '--no-progress', root],
+      ['--output-type', 'json', '--output-to', reportPath, '--no-progress', '--no-config', root],
       { cwd: root },
     );
     if (result.status !== 0) {

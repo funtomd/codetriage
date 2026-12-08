@@ -59,17 +59,30 @@ export function createRuntime(overrides = {}) {
     // --- process ---
     // Never throws for a non-zero exit: the caller reads `status`. A spawn fault
     // (binary missing) surfaces as a non-zero status with the message in stderr.
+    // On Windows a `.cmd`/`.bat` shim cannot be launched by execFile directly, so
+    // those are run through the shell; an .exe (python) is launched normally and
+    // keeps its stdin.
     execFile(file, args = [], options = {}) {
+      const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file);
+      const common = {
+        cwd: options.cwd,
+        env: options.env,
+        input: options.input,
+        timeout: options.timeout,
+        maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
+        encoding: 'utf8',
+        windowsHide: true,
+      };
       try {
-        const stdout = execFileSync(file, args, {
-          cwd: options.cwd,
-          env: options.env,
-          input: options.input,
-          timeout: options.timeout,
-          maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
-          encoding: 'utf8',
-          windowsHide: true,
-        });
+        let stdout;
+        if (useShell) {
+          // A cmd shim runs through the shell; build the command string so Node does
+          // not warn about unescaped args, quoting any argument that holds a space.
+          const quote = (part) => (/\s/.test(part) ? `"${part}"` : part);
+          stdout = execFileSync([file, ...args].map(quote).join(' '), { ...common, shell: true });
+        } else {
+          stdout = execFileSync(file, args, common);
+        }
         return { status: 0, stdout: stdout ?? '', stderr: '' };
       } catch (error) {
         return {

@@ -22,6 +22,13 @@ function normalise(value, rootPosix) {
   return path.replace(/^\.\//, '');
 }
 
+// jscpd 5.x reports each endpoint as an object { name, start, end }; older reports
+// carry firstFile/secondFile plus firstStart/firstEnd scalars. Accept both.
+function endpoint(file, start, end) {
+  if (file && typeof file === 'object') return { path: file.name, start: file.start, end: file.end };
+  return { path: file, start, end };
+}
+
 // The number of distinct integer lines covered by a set of inclusive ranges.
 function unionLength(ranges) {
   const sorted = [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
@@ -45,7 +52,7 @@ export async function run(context) {
   const { runtime, root } = context;
   const windows = runtime.sep === '\\';
   const localBin = runtime.join(root, 'node_modules', '.bin', windows ? 'jscpd.cmd' : 'jscpd');
-  const binary = runtime.exists(localBin) ? localBin : 'jscpd';
+  const binary = runtime.exists(localBin) ? localBin : windows ? 'jscpd.cmd' : 'jscpd';
 
   const tmp = runtime.mkdtemp('codetriage-jscpd-');
   const reportPath = runtime.join(tmp, 'jscpd-report.json');
@@ -85,8 +92,10 @@ export async function run(context) {
     };
 
     for (const duplicate of duplicates) {
-      addRange(normalise(duplicate.firstFile, rootPosix), duplicate.firstStart, duplicate.firstEnd);
-      addRange(normalise(duplicate.secondFile, rootPosix), duplicate.secondStart, duplicate.secondEnd);
+      const a = endpoint(duplicate.firstFile, duplicate.firstStart, duplicate.firstEnd);
+      const b = endpoint(duplicate.secondFile, duplicate.secondStart, duplicate.secondEnd);
+      addRange(normalise(a.path, rootPosix), a.start, a.end);
+      addRange(normalise(b.path, rootPosix), b.start, b.end);
     }
 
     // The analyzer ran, so every candidate file is measured: 0 duplicated lines is
@@ -102,14 +111,16 @@ export async function run(context) {
     // never copied.
     const clones = [];
     for (const duplicate of duplicates) {
-      const first = normalise(duplicate.firstFile, rootPosix);
-      const second = normalise(duplicate.secondFile, rootPosix);
+      const a = endpoint(duplicate.firstFile, duplicate.firstStart, duplicate.firstEnd);
+      const b = endpoint(duplicate.secondFile, duplicate.secondStart, duplicate.secondEnd);
+      const first = normalise(a.path, rootPosix);
+      const second = normalise(b.path, rootPosix);
       if (!candidates.has(first) || !candidates.has(second)) continue;
-      if (![duplicate.firstStart, duplicate.firstEnd, duplicate.secondStart, duplicate.secondEnd].every(Number.isInteger)) continue;
+      if (![a.start, a.end, b.start, b.end].every(Number.isInteger)) continue;
       clones.push({
-        a: { path: first, start: Math.min(duplicate.firstStart, duplicate.firstEnd), end: Math.max(duplicate.firstStart, duplicate.firstEnd) },
-        b: { path: second, start: Math.min(duplicate.secondStart, duplicate.secondEnd), end: Math.max(duplicate.secondStart, duplicate.secondEnd) },
-        lines: Math.abs(duplicate.firstEnd - duplicate.firstStart) + 1,
+        a: { path: first, start: Math.min(a.start, a.end), end: Math.max(a.start, a.end) },
+        b: { path: second, start: Math.min(b.start, b.end), end: Math.max(b.start, b.end) },
+        lines: Math.abs(a.end - a.start) + 1,
         tokens: Number.isInteger(duplicate.tokens) ? duplicate.tokens : 0,
       });
     }
