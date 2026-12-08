@@ -199,7 +199,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 11.1, 11.2, 11.3_
   - _Tests: no_
 
-- [~] 15. The README and the guide to adding an analyzer <!-- owner: conductor -->
+- [x] 15. The README and the guide to adding an analyzer
   - Files: `README.md`, `docs/adding-an-analyzer.md`
   - Outputs: `README.md`, `docs/adding-an-analyzer.md`
   - Inputs: `src/core/analyzer.js`, `src/adapters/index.js`
