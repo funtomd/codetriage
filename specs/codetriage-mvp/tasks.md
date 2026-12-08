@@ -143,7 +143,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 4.4, 9.1, 9.2, 9.3_
   - _Tests: mvp_
 
-- [ ] 11. The MCP server
+- [~] 11. The MCP server <!-- owner: conductor -->
   - Files: `src/consumers/mcp.js`, `test/mcp.test.js`
   - Outputs: `src/consumers/mcp.js`, `test/mcp.test.js`
   - Inputs: `test/fixtures/slice-sample.js`
