@@ -87,7 +87,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 4.1, 3.2_
   - _Tests: mvp_
 
-- [ ] 7. The cycle detector
+- [~] 7. The cycle detector <!-- owner: conductor -->
   - Files: `src/adapters/cycles/index.js`, `test/adapters/cycles.test.js`
   - Outputs: `src/adapters/cycles/index.js`, `test/adapters/cycles.test.js`
   - Inputs: `src/core/analyzer.js`
