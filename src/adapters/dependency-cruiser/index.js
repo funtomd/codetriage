@@ -1,8 +1,9 @@
-// dependency-cruiser: the TypeScript/JavaScript/Vue graph producer. It resolves
-// the analyzer binary from the target repository and then from the executable
-// path, runs it into a temporary report file, and returns the edges between
-// candidate files. A missing binary, a non-zero exit and a report that cruised no
-// module are three distinct results, and the last one is degraded, not clean.
+// dependency-cruiser: the TypeScript/JavaScript/Vue graph producer. It resolves the
+// analyzer binary from the target and then from the executable path, ensures the
+// TypeScript transpiler is actually resolvable (depcruise resolves `typescript`
+// from its own install location, so a scratch install without it cruises zero
+// modules and exits 0), passes the target's tsconfig so path aliases resolve, does
+// not descend into node_modules, and returns the edges between candidate files.
 
 export const id = 'dependency-cruiser';
 export const provides = [];
@@ -20,6 +21,34 @@ function normalise(value, rootPosix) {
   let path = toPosix(value);
   if (rootPosix && path.startsWith(`${rootPosix}/`)) path = path.slice(rootPosix.length + 1);
   return path.replace(/^\.\//, '');
+}
+
+// The full path of the binary, resolving a bare name through the platform's
+// locator so its node_modules (and thus the transpiler beside it) is knowable.
+function resolveBinaryPath(runtime, binary, windows) {
+  if (/[\\/]/.test(binary)) return binary;
+  const where = runtime.execFile(windows ? 'where' : 'which', [binary]);
+  if (where.status === 0) {
+    const first = String(where.stdout || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)[0];
+    if (first) return first;
+  }
+  return null;
+}
+
+// depcruise parses TypeScript only when `typescript` is resolvable from where it is
+// installed. Look beside the binary, then in the target, then via a node resolve.
+function typescriptAvailable(runtime, root, binary, windows) {
+  if (runtime.exists(runtime.join(root, 'node_modules', 'typescript', 'package.json'))) return true;
+  const full = resolveBinaryPath(runtime, binary, windows);
+  if (full) {
+    const nodeModules = runtime.dirname(runtime.dirname(full));
+    if (runtime.exists(runtime.join(nodeModules, 'typescript', 'package.json'))) return true;
+  }
+  const probe = runtime.execFile('node', ['-e', "try{require.resolve('typescript')}catch(e){process.exit(3)}"], { cwd: root });
+  return probe.status === 0;
 }
 
 function edgesOf(modules, candidates, rootPosix) {
@@ -48,14 +77,48 @@ export async function run(context) {
   const localBin = runtime.join(root, 'node_modules', '.bin', windows ? 'depcruise.cmd' : 'depcruise');
   const binary = runtime.exists(localBin) ? localBin : windows ? 'depcruise.cmd' : 'depcruise';
 
+  const tsconfig = runtime.join(root, 'tsconfig.json');
+  const hasTsConfig = runtime.exists(tsconfig);
+  const hasTypeScript = context.files.some((file) => file.endsWith('.ts') || file.endsWith('.tsx'));
+
+  // Cruise only the candidate source: depcruise does not recurse a bare directory
+  // argument with --no-config (it returns zero modules), so pass one glob per
+  // (top-level directory, extension) actually present, plus any root-level file.
+  // This also keeps huge data directories out of the walk.
+  const targets = new Set();
+  for (const file of context.files) {
+    const slash = file.indexOf('/');
+    const dot = file.lastIndexOf('.');
+    const extension = dot === -1 ? '' : file.slice(dot);
+    if (slash === -1) {
+      targets.add(file);
+    } else {
+      targets.add(`${file.slice(0, slash)}/**/*${extension}`);
+    }
+  }
+  if (targets.size === 0) {
+    return { status: 'ok', reason: null, edges: [], warnings: [] };
+  }
+
+  // Refuse before running when the transpiler is missing: depcruise would otherwise
+  // cruise zero modules and exit 0, and "few cycles" would never be seen.
+  if (hasTypeScript && !typescriptAvailable(runtime, root, binary, windows)) {
+    return {
+      status: 'unavailable',
+      reason: 'typescript-missing',
+      edges: [],
+      warnings: [`${id}: the TypeScript transpiler is not resolvable; the graph would be empty`],
+    };
+  }
+
   const tmp = runtime.mkdtemp('codetriage-depcruise-');
   const reportPath = runtime.join(tmp, 'report.json');
+  const args = ['--output-type', 'json', '--output-to', reportPath, '--no-progress', '--no-config', '--do-not-follow', '^node_modules'];
+  if (hasTsConfig) args.push('--ts-config', tsconfig);
+  args.push(...targets);
+
   try {
-    const result = runtime.execFile(
-      binary,
-      ['--output-type', 'json', '--output-to', reportPath, '--no-progress', '--no-config', root],
-      { cwd: root },
-    );
+    const result = runtime.execFile(binary, args, { cwd: root });
     if (result.status !== 0) {
       if (/ENOENT|not found|not recognized|cannot find/i.test(result.stderr || '')) {
         return { status: 'unavailable', reason: 'binary-missing', edges: [], warnings: [`${id}: the analyzer binary is not installed`] };
@@ -75,9 +138,17 @@ export async function run(context) {
       return { status: 'degraded', reason: 'no-modules', edges: [], warnings: [`${id}: the analyzer cruised no module`] };
     }
 
+    let unresolved = 0;
+    for (const module of modules) {
+      for (const dependency of Array.isArray(module.dependencies) ? module.dependencies : []) {
+        if (dependency.couldNotResolve) unresolved += 1;
+      }
+    }
+
     const candidates = new Set(context.files);
     const rootPosix = toPosix(root).replace(/\/+$/, '');
-    return { status: 'ok', reason: null, edges: edgesOf(modules, candidates, rootPosix), warnings: [] };
+    const warnings = unresolved > 0 ? [`${id}: ${unresolved} import edges did not resolve`] : [];
+    return { status: 'ok', reason: null, edges: edgesOf(modules, candidates, rootPosix), warnings };
   } finally {
     try {
       runtime.remove(tmp);

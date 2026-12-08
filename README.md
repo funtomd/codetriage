@@ -68,9 +68,12 @@ The pagination is exactly the graph: `own/cycles` and any graph consumer run aft
 ## Design rules
 
 - **Never re-analyse.** The external analyzers stay external (optional peers); the built-in ones are
-  small and self-contained.
-- **Graceful absence.** A missing, broken or slow analyzer yields `null` fields, a warning on stderr,
-  a recorded status, and exit code `0`. The command never aborts because a peer is not installed.
+  small and self-contained. `dependency-cruiser` needs `typescript` (5.x) beside it to parse a TypeScript
+  tree, and a `tsconfig.json` for path aliases (`@/…`) to resolve.
+- **Graceful absence, but not silent.** A missing, broken or slow analyzer yields `null` fields, a
+  warning on stderr and a recorded status. The single exception is a **missing import graph for a
+  language that has cyclable files**: `in_cycle` stays `null` and `slice` exits non-zero (the graph
+  "must not look clean") unless `--allow-degraded` is passed. Everything else keeps exit code `0`.
 - **One schema, one version.** `metrics/v1` is a contract; adding a field is a minor version,
   renaming is a major one.
 - **Deterministic.** Same repo, same commit → byte-identical NDJSON and HTML, so a snapshot can be
@@ -86,15 +89,16 @@ The pagination is exactly the graph: `own/cycles` and any graph consumer run aft
 ## Commands
 
 ```sh
-codetriage slice [path] [--out <dir>] [--config <file>]   # write metrics.ndjson + triage.html
-codetriage mcp   [path] [--config <file>]                 # serve the three tools over stdio
+codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]   # write metrics.ndjson + triage.html
+codetriage mcp   [path] [--config <file>]                                     # serve the three tools over stdio
 codetriage --help
 codetriage --version
 ```
 
 `path` defaults to `.`, so `codetriage slice` slices the working directory. `--out` defaults to
 `path`. The configuration file defaults to `<path>/codetriage.config.json` and is optional. `slice`
-writes nothing to stdout (so it pipes cleanly); its warnings and a summary line go to stderr.
+writes nothing to stdout (so it pipes cleanly); its warnings and a summary line go to stderr. A degraded
+import graph makes `slice` exit non-zero; pass `--allow-degraded` to accept it and exit `0`.
 
 ## Configuration
 

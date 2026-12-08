@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { slice } from '../src/index.js';
 import { toNdjson } from '../src/core/serialise.js';
 import lines from '../src/adapters/lines/index.js';
+import cycles from '../src/adapters/cycles/index.js';
 import sliceCommand from '../src/commands/slice.js';
 
 function project(files) {
@@ -52,7 +53,7 @@ test('the library output equals metrics.ndjson the command writes, and the targe
     const before = readdirSync(dir, { recursive: true }).sort();
     const stderr = { write() {} };
     const stdout = { write() {} };
-    const code = await sliceCommand({ path: dir, out, config: path.join(dir, 'codetriage.config.json'), stdout, stderr });
+    const code = await sliceCommand({ path: dir, out, config: path.join(dir, 'codetriage.config.json'), stdout, stderr, allowDegraded: true });
 
     assert.equal(code, 0);
     assert.ok(existsSync(path.join(out, 'metrics.ndjson')));
@@ -109,4 +110,58 @@ test('a Python cycle reaches the cycle list (7.2)', async () => {
   assert.ok(group, 'core.py and models.py form one cycle');
   const core = result.files.find((file) => file.path === 'src/pkg/core.py');
   assert.equal(core.in_cycle, true);
+});
+
+test('a degraded graph producer marks the slice degraded and leaves in_cycle null', async () => {
+  const dir = project({ 'src/a.ts': 'export const a = 1;\n' });
+  const unavailable = {
+    id: 'test/graph',
+    provides: [],
+    supports: () => true,
+    async run() {
+      return { status: 'unavailable', reason: 'binary-missing', edges: [], warnings: ['test/graph: the binary is missing'] };
+    },
+  };
+  const result = await slice(dir, { analyzers: [lines, unavailable, cycles] });
+  assert.equal(result.meta.graphDegraded, true);
+  assert.deepEqual(result.meta.degradedGraphAnalyzers, ['test/graph']);
+  const record = result.files.find((file) => file.path === 'src/a.ts');
+  assert.equal(record.in_cycle, null);
+});
+
+test('a healthy graph producer does not mark the slice degraded', async () => {
+  const dir = project({ 'src/a.ts': 'export const a = 1;\n', 'src/b.ts': 'export const b = 2;\n' });
+  const healthy = {
+    id: 'test/graph',
+    provides: [],
+    supports: () => true,
+    async run() {
+      return { status: 'ok', reason: null, edges: [['src/a.ts', 'src/b.ts']], warnings: [] };
+    },
+  };
+  const result = await slice(dir, { analyzers: [lines, healthy, cycles] });
+  assert.equal(result.meta.graphDegraded, false);
+});
+
+test('the slice command exits non-zero on a degraded graph unless --allow-degraded', async () => {
+  const dir = project({ 'src/a.ts': 'export const a = 1;\n' });
+  const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
+  const unavailable = {
+    id: 'test/graph',
+    provides: [],
+    supports: () => true,
+    async run() {
+      return { status: 'unavailable', reason: 'binary-missing', edges: [], warnings: ['test/graph: missing'] };
+    },
+  };
+  try {
+    const analyzers = [lines, unavailable, cycles];
+    const strict = await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers, stderr: { write() {} } });
+    assert.equal(strict, 1, 'a degraded graph fails the run');
+    const relaxed = await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers, allowDegraded: true, stderr: { write() {} } });
+    assert.equal(relaxed, 0, '--allow-degraded accepts it');
+    assert.ok(existsSync(path.join(out, 'metrics.ndjson')), 'artifacts are still written');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
 });

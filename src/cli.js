@@ -45,6 +45,7 @@ export function parseArgs(argv) {
   let target = null;
   let out = null;
   let config = null;
+  let allowDegraded = false;
 
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i];
@@ -55,6 +56,9 @@ export function parseArgs(argv) {
     } else if (token === '--config') {
       config = takeValue(rest, i + 1, '--config');
       i += 1;
+    } else if (token === '--allow-degraded') {
+      if (command !== 'slice') throw new UsageError('--allow-degraded is only valid for slice');
+      allowDegraded = true;
     } else if (token.startsWith('-')) {
       throw new UsageError(`unknown flag: ${token}`);
     } else if (target === null) {
@@ -70,6 +74,7 @@ export function parseArgs(argv) {
     path: targetPath,
     out: out ?? targetPath,
     config: config ?? path.join(targetPath, 'codetriage.config.json'),
+    allowDegraded,
   };
 }
 
@@ -127,6 +132,7 @@ export async function run(argv, deps = {}) {
       path: parsed.path,
       out: parsed.out,
       config: parsed.config,
+      allowDegraded: parsed.allowDegraded,
       stdout,
       stderr,
     });

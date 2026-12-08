@@ -1,66 +1,67 @@
 # Pilot acceptance run
 
-Run on 2026-12-08 from the `codetriage` checkout, the command `node bin/codetriage.js slice <repo> --out <scratch>`,
-with the two optional peers (`dependency-cruiser` 18.9.1, `jscpd` 5.4.3) installed into a scratch directory
-outside every target and their binaries on `PATH`. Python interpreter: `py -3` (3.14.3). No target repository
-was modified; every artifact was written into the scratch `--out` directory.
+Re-run on 2026-12-09 from the `codetriage` checkout after the cycle-visibility defect fix (see
+§ Defect fix below). Command `node bin/codetriage.js slice <repo> --out <scratch>`, with the two
+optional peers installed into a scratch directory outside every target and their binaries on `PATH`:
+`dependency-cruiser` 18.9.1, `jscpd` 5.4.3, and — required beside dependency-cruiser — `typescript`
+**5.9.3** (dependency-cruiser 18.9.1 does not apply tsconfig path aliases with TypeScript 7). No target
+repository was modified.
 
 ## Summary
 
-| repository | stack | exit | files | cycles | clone pairs | elapsed | graph analyzer | duplication analyzer |
-|---|---|---|---|---|---|---|---|---|
-| language-service | NestJS / TypeScript | 0 | 3090 | 0 (`in_cycle` null) | 1839 | ~8 s | dependency-cruiser: **no module cruised** (pure TS needs a project config) | jscpd: ok |
-| kanji-flow | Nuxt / Vue + TS | 0 | 1411 | 0 (`in_cycle` false) | 925 | ~457 s | dependency-cruiser: ok (graph present, no cycles) | jscpd: ok |
-| space-bot | Python + TS (NestJS-style) | 0 | 80 | 0 (`in_cycle` false) | 4 | ~196 s | own/python-imports: ok (Python graph present, no cycles) | jscpd: ok |
-
-All three exit `0`. Each produced both artifacts, a non-empty top-20, and a warning stream naming any
-analyzer that was not healthy.
+| repository | stack | exit | files | cycles (SCCs) | files in cycles | clone pairs | elapsed |
+|---|---|---|---|---|---|---|---|
+| language-service | NestJS / TypeScript | 0 | 3090 | **9** | **45** | 1839 | ~15 s |
+| kanji-flow | Nuxt / Vue + TS | 0 | 1411 | 4 | 11 | 925 | **7 s** |
+| space-bot | Python + TS (no tsconfig) | 0 | 80 | 0 | 0 | 4 | ~14 s |
 
 **Analyzer availability, per run:**
 
-- **language-service** — `dependency-cruiser` ran but cruised **zero modules**: with `--no-config` it does
-  not parse a pure-TypeScript tree, so the import graph is absent and every `in_cycle` is `null` (not `false`).
-  This is the "graph unknown → null, never false" rule working as designed; a TypeScript cycle count needs a
-  per-repository `.dependency-cruiser` config and is deferred to a later version. `jscpd` ran and reported 1839
-  clone pairs.
-- **kanji-flow** — both peers ran. The graph is present (`in_cycle` is `false` for every file, i.e. measured and
-  not cyclic), 925 clone pairs. Attention: **457 s** for 1411 files, dominated by dependency-cruiser.
-- **space-bot** — `own/python-imports` produced the Python graph (`in_cycle` false, no cycles) and, on the few
-  TypeScript files, `dependency-cruiser` also ran; 4 clone pairs.
+- **language-service** — `dependency-cruiser` parsed the whole TypeScript graph (typescript 5.9.3 beside
+  it, `--ts-config tsconfig.json`). It found **9 strongly-connected components covering 45 files**: a
+  6-module SCC (`achievements, auth, notification, quests, streak, user`) plus entity cycles
+  (`grammar`, `kanji`, `learning`, `lesson`, `progress`, `word` entities). 2054 unresolved import edges
+  were reported on the warning stream (test/migration externals); `jscpd` reported 1839 clone pairs.
+- **kanji-flow** — both peers ran; 4 SCCs over 11 files; 925 clone pairs. The run is **7 s** (was 457 s
+  before `--do-not-follow ^node_modules`).
+- **space-bot** — no `tsconfig.json`, so `dependency-cruiser` parsed without path aliases and reported
+  **238 unresolved edges** as a warning; the slice still produced (0 cycles, 4 clone pairs). `jscpd` ran.
 
 ## Top 20 by composite score
 
-### language-service (3090 files)
+### language-service (3090 files, 45 in cycles)
 
 | path | loc | rloc | dup_lines | in_cycle | score |
 |---|---|---|---|---|---|
-| src/services/srs.service.ts | 638 | 556 | 555 | null | 0.59955 |
-| test/adaptive-trainer-aspect-start.int-spec.ts | 457 | 420 | 336 | null | 0.55 |
-| test/adaptive-trainer-listen-intro.int-spec.ts | 442 | 400 | 310 | null | 0.54375 |
-| src/modules/word/domain/__tests__/word-group-unlock.service.spec.ts | 712 | 618 | 437 | null | 0.52678 |
-| migrations/1789990000000-NormalizeWordGroupLearningOrder.spec.ts | 412 | 355 | 287 | null | 0.512738 |
-| src/modules/quests/__tests__/quest-progress-bugfix.spec.ts | 751 | 674 | 435 | null | 0.51135 |
-| test/adaptive-trainer-pair-key.int-spec.ts | 477 | 437 | 272 | null | 0.505606 |
-| src/modules/kanji/domain/__tests__/kanji-pack-unlock.service.spec.ts | 633 | 551 | 341 | null | 0.504719 |
-| src/modules/quests/__tests__/quest-public-grouped.spec.ts | 567 | 502 | 301 | null | 0.4999 |
-| migrations/1790000000000-WordGroupOrderStartPacksFirst.spec.ts | 457 | 395 | 239 | null | 0.496891 |
-| src/modules/quests/public/quest-public.service.spec.ts | 590 | 527 | 309 | null | 0.496584 |
-| src/modules/dictionary-import/infrastructure/adapters/kanjidic.adapter.ts | 445 | 412 | 237 | null | 0.493811 |
-| src/core/srs/srs-scheduler.service.ts | 325 | 273 | 303 | null | 0.488875 |
-| src/modules/kana/task-generation/__tests__/kana-variety-limits.property.spec.ts | 669 | 585 | 322 | null | 0.487607 |
-| test/adaptive-trainer-kana-intro.int-spec.ts | 543 | 499 | 273 | null | 0.486774 |
-| test/adaptive-trainer-ahead.int-spec.ts | 407 | 370 | 236 | null | 0.483209 |
-| test/adaptive-trainer-special-kana.int-spec.ts | 375 | 343 | 249 | null | 0.481612 |
-| src/modules/translation/domain/__tests__/translation.service.spec.ts | 570 | 473 | 248 | null | 0.481078 |
-| test/adaptive-trainer-long-task-id.int-spec.ts | 359 | 332 | 236 | null | 0.468211 |
-| src/modules/word/task-generation/__tests__/word-lesson-generator.property.spec.ts | 540 | 474 | 224 | null | 0.468143 |
+| src/modules/achievements/entities/achievement.entity.ts | 336 | 318 | 189 | true | 0.676835 |
+| src/services/srs.service.ts | 638 | 556 | 555 | false | 0.59955 |
+| src/modules/kanji/entities/kanji.entity.ts | 311 | 275 | 87 | true | 0.569716 |
+| src/modules/lesson/entities/lesson-task.entity.ts | 388 | 344 | 25 | true | 0.569169 |
+| test/adaptive-trainer-aspect-start.int-spec.ts | 457 | 420 | 336 | false | 0.55 |
+| test/adaptive-trainer-listen-intro.int-spec.ts | 442 | 400 | 310 | false | 0.54375 |
+| src/modules/word/domain/__tests__/word-group-unlock.service.spec.ts | 712 | 618 | 437 | false | 0.52678 |
+| src/modules/grammar/entities/grammar-topic.entity.ts | 86 | 67 | 58 | true | 0.525043 |
+| migrations/1789990000000-NormalizeWordGroupLearningOrder.spec.ts | 412 | 355 | 287 | false | 0.512738 |
+| src/modules/quests/__tests__/quest-progress-bugfix.spec.ts | 751 | 674 | 435 | false | 0.51135 |
+| test/adaptive-trainer-pair-key.int-spec.ts | 477 | 437 | 272 | false | 0.505606 |
+| src/modules/achievements/entities/user-stat.entity.ts | 314 | 274 | 17 | true | 0.505261 |
+| src/modules/kanji/domain/__tests__/kanji-pack-unlock.service.spec.ts | 633 | 551 | 341 | false | 0.504719 |
+| src/modules/quests/__tests__/quest-public-grouped.spec.ts | 567 | 502 | 301 | false | 0.4999 |
+| migrations/1790000000000-WordGroupOrderStartPacksFirst.spec.ts | 457 | 395 | 239 | false | 0.496891 |
+| src/modules/quests/public/quest-public.service.spec.ts | 590 | 527 | 309 | false | 0.496584 |
+| src/modules/dictionary-import/infrastructure/adapters/kanjidic.adapter.ts | 445 | 412 | 237 | false | 0.493811 |
+| src/modules/lesson/entities/lesson-theory-page.entity.ts | 96 | 82 | 55 | true | 0.489433 |
+| src/core/srs/srs-scheduler.service.ts | 325 | 273 | 303 | false | 0.488875 |
+| src/modules/kana/task-generation/__tests__/kana-variety-limits.property.spec.ts | 669 | 585 | 322 | false | 0.487607 |
 
-### kanji-flow (1411 files)
+### kanji-flow (1411 files, 11 in cycles)
 
 | path | loc | rloc | dup_lines | in_cycle | score |
 |---|---|---|---|---|---|
+| app/entities/lesson/ui/LessonWrapper.vue | 1142 | 1013 | 0 | true | 0.6 |
 | app/entities/lesson/ui/tasks/ReadingAssemblyTask.vue | 470 | 418 | 350 | false | 0.55933 |
 | app/entities/lesson/ui/tasks/MoraAssemblyTask.vue | 494 | 437 | 341 | false | 0.54508 |
+| app/shared/ui/layout/DesktopSidebar.vue | 195 | 178 | 48 | true | 0.473166 |
 | tests/entities/kanji/ui/KanjiWordsSection.spec.ts | 590 | 461 | 195 | false | 0.455748 |
 | app/entities/lesson/ui/tasks/WordRecognitionTask.vue | 264 | 231 | 226 | false | 0.446714 |
 | app/entities/lesson/ui/tasks/KanaRecognitionTask.vue | 297 | 258 | 223 | false | 0.441835 |
@@ -77,10 +78,8 @@ analyzer that was not healthy.
 | app/entities/lesson/ui/tasks/KanaCompositionTask.vue | 316 | 275 | 167 | false | 0.392443 |
 | app/entities/streak/model/store.test.ts | 994 | 799 | 128 | false | 0.39005 |
 | tests/pages/subscription.spec.ts | 567 | 481 | 74 | false | 0.388462 |
-| app/entities/lesson/ui/tasks/WordReadingTask.vue | 264 | 231 | 171 | false | 0.38719 |
-| app/entities/lesson/ui/tasks/DakutenTransformTask.vue | 434 | 386 | 75 | false | 0.386325 |
 
-### space-bot (80 files)
+### space-bot (80 files, 0 in cycles)
 
 | path | loc | rloc | dup_lines | in_cycle | score |
 |---|---|---|---|---|---|
@@ -105,25 +104,40 @@ analyzer that was not healthy.
 | apps/web/src/shared/ui/ui-page/ui-page.vue | 35 | 31 | 0 | false | 0.027125 |
 | apps/web/src/app/index.ts | 34 | 30 | 0 | false | 0.02625 |
 
-## Degraded run (analyzers absent)
+## Degraded run (analyzers absent) — now fails acceptance, as required
 
-The same command on **language-service** with `dependency-cruiser` and `jscpd` removed from `PATH`:
+`node bin/codetriage.js slice language-service --out <scratch>` with `dependency-cruiser` and `jscpd`
+removed from `PATH`:
 
-- exit code **0**; 3090 files; 0 cycles; 0 clone pairs; ~1 s.
-- every record carries `"dup_lines":null` and `"in_cycle":null` (for TypeScript, the graph is unknown;
-  for duplication, the analyzer is absent). `loc`/`rloc` stay measured by `own/lines`.
-- the warning stream names both missing analyzers (`dependency-cruiser: the analyzer binary is not installed`,
-  `jscpd: the analyzer binary is not installed`).
+- **exit code 1** (`the import graph is degraded (dependency-cruiser): cycles are not measured; pass
+  --allow-degraded to accept`). The artifacts are still written, but every record carries
+  `"dup_lines":null` and `"in_cycle":null` — the run does **not** look clean.
+- with `--allow-degraded`, the same run exits **0** (the caller explicitly accepts a degraded graph).
 
-This proves the "graceful absence" rule end to end: a partial install is a smaller answer, exit `0`, never an error.
+This is the corrected rule (formerly the pilot recorded a degraded graph as "deferred to a later
+version"; a degraded analyzer now fails acceptance).
 
-## Findings carried to 0.1
+## Defect fix (2026-12-09)
 
-1. **TypeScript needs a graph config.** `dependency-cruiser --no-config` cruises no module on a pure-TS tree,
-   so `in_cycle` is `null` for language-service. A per-repository `.dependency-cruiser` config (or a generated
-   one with the TS transpiler) is required before TypeScript cycles can be measured. The pipeline already treats
-   this correctly (null, not false), so it is a documented limitation, not a defect.
-2. **Performance.** kanji-flow (1411 files) took 457 s, dominated by dependency-cruiser; language-service (3090
-   files) took 8 s because the graph was skipped. The graph analyzer, not the number of files, is the cost.
-3. **Duplication works on all three** (1839 / 925 / 4 clone pairs), and the top-20 is dominated by test fixtures
-   that are near-duplicates of each other — a real, defensible signal for "files worth fixing first".
+The first pilot reported 0 cycles on language-service while a manual run found 12 module + 35 entity
+cycles. Two independent causes, fixed in `src/adapters/dependency-cruiser/index.js`:
+
+1. **No transpiler beside the binary.** dependency-cruiser resolves `typescript` from its own install
+   location; without it, a TypeScript tree cruises zero modules and exits 0. The adapter now checks the
+   transpiler is resolvable (target `node_modules/typescript`, beside the binary, or a node resolve) and
+   reports `unavailable` with `reason: 'typescript-missing'` **before** running, instead of an empty
+   result. (Operational note: dependency-cruiser 18.9.1 needs **TypeScript 5.x** — with TypeScript 7 it
+   resolves no tsconfig path aliases and every `@/…` import is unresolved.)
+2. **No `--ts-config`.** The adapter now passes `--ts-config <root>/tsconfig.json` when present, so
+   path aliases resolve (without it 1837+ edges were lost). It also passes `--do-not-follow "^node_modules"`
+   (kanji-flow was 457 s; it is 7 s now), cruises only the candidate source globs (a bare directory
+   argument cruises zero modules under `--no-config`, and the whole tree can hit unreadable data files),
+   and reports the unresolved-edge count in the warning stream.
+
+The run no longer looks clean when the graph is missing: `slice` exits non-zero unless `--allow-degraded`
+is passed, and `in_cycle` stays `null` for a language with cyclable files and no graph.
+
+**Re-run proof (acceptance):** language-service now reports `in_cycle: true` for 45 files and the 6-module
+SCC (`achievements, auth, notification, quests, streak, user`); kanji-flow runs in 7 s; a no-`tsconfig`
+repository still slices with a warning; two runs on the same commit are byte-identical; the adapter tests
+cover the three transpiler states (present, missing, no-`tsconfig`).

@@ -130,6 +130,19 @@ export async function slice(runtime, root, options = {}) {
   const normalizedClones = normalizeClones(clones);
   const ranking = rank({ schema: 'metrics/v1', files: fileRecords });
 
+  // A graph producer that supports a language present among the candidates but is
+  // not "ok" means the import graph is missing for that language: cycles are not
+  // measured, in_cycle stays null, and the run must not look clean. A producer is an
+  // analyzer that owns no field and is not a graph consumer.
+  const presentLanguages = new Set(languages.values());
+  const statusById = new Map(statuses.map((entry) => [entry.id, entry.status]));
+  const graphProducers = registry.analyzers.filter(
+    (analyzer) => analyzer.provides.length === 0 && !(Array.isArray(analyzer.requires) && analyzer.requires.includes('graph')),
+  );
+  const degradedGraphAnalyzers = graphProducers
+    .filter((producer) => [...presentLanguages].some((language) => producer.supports(language)) && statusById.get(producer.id) !== 'ok')
+    .map((producer) => producer.id);
+
   return {
     schema: 'metrics/v1',
     files: fileRecords,
@@ -140,6 +153,8 @@ export async function slice(runtime, root, options = {}) {
       warnings,
       ranking: { metric: ranking.metric, weights: ranking.weights, unavailable: ranking.unavailable },
       counts: { files: fileRecords.length, cycles: normalizedCycles.length, clones: normalizedClones.length },
+      graphDegraded: degradedGraphAnalyzers.length > 0,
+      degradedGraphAnalyzers,
     },
   };
 }
