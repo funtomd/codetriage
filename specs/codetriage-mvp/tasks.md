@@ -19,7 +19,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 1.4, 10.2, 10.3_
   - _Tests: mvp_
 
-- [~] 2. The analyzer contract, the registry and the failure guard <!-- owner: conductor -->
+- [x] 2. The analyzer contract, the registry and the failure guard
   - Files: `src/core/analyzer.js`, `src/core/registry.js`, `src/core/guard.js`, `src/core/config.js`, `test/registry.test.js`, `test/fixtures/fake-adapters.js`, `test/fixtures/config-invalid.json`, `test/fixtures/config-conflict.json`
   - Outputs: `src/core/analyzer.js`, `src/core/registry.js`, `src/core/guard.js`, `src/core/config.js`, `test/registry.test.js`, `test/fixtures/fake-adapters.js`, `test/fixtures/config-invalid.json`, `test/fixtures/config-conflict.json`
   - Inputs: none
