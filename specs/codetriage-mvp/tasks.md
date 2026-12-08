@@ -48,7 +48,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 2.5, 3.2_
   - _Tests: mvp_
 
-- [~] 4. The ranker and the NDJSON serializer <!-- owner: conductor -->
+- [x] 4. The ranker and the NDJSON serializer
   - Files: `src/core/rank.js`, `src/core/serialise.js`, `test/rank.test.js`, `test/serialise.test.js`, `test/fixtures/slice-sample.js`
   - Outputs: `src/core/rank.js`, `src/core/serialise.js`, `test/rank.test.js`, `test/serialise.test.js`, `test/fixtures/slice-sample.js`
   - Inputs: none
