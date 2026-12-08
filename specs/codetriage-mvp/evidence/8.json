@@ -3,6 +3,17 @@
   "owner": "conductor",
   "claimedAt": "2026-12-08T19:58:50.878Z",
   "claimCommit": "cf59719e5f4116dbbc8f3c8136882cb73c9b228c",
-  "doneAt": null,
-  "files": []
+  "doneAt": "2026-12-08T20:01:28.398Z",
+  "files": [
+    "specs/codetriage-mvp/evidence/8.json",
+    "specs/codetriage-mvp/tasks.md",
+    "src/adapters/python-imports/index.js",
+    "src/adapters/python-imports/scan.py",
+    "test/adapters/python-imports.test.js",
+    "test/fixtures/py-pkg/app.py",
+    "test/fixtures/py-pkg/src/pkg/__init__.py",
+    "test/fixtures/py-pkg/src/pkg/core.py",
+    "test/fixtures/py-pkg/src/pkg/models.py",
+    "test/fixtures/py-pkg/src/pkg/util.py"
+  ]
 }
