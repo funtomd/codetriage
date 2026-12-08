@@ -33,7 +33,7 @@ function mapRuntime(files) {
 test('the assertion refuses a malformed analyzer', () => {
   assert.throws(() => assertAnalyzer(null), AnalyzerContractError);
   assert.throws(() => assertAnalyzer({ id: '', provides: ['loc'] }), AnalyzerContractError);
-  assert.throws(() => assertAnalyzer({ id: 'x', provides: [] }), AnalyzerContractError);
+  assert.throws(() => assertAnalyzer({ id: 'x', provides: 'loc' }), AnalyzerContractError);
   assert.throws(() => assertAnalyzer({ id: 'x', provides: ['nope'], supports() {}, run() {} }), AnalyzerContractError);
   assert.throws(() => assertAnalyzer({ id: 'x', provides: ['loc'], supports() {} }), AnalyzerContractError);
 });

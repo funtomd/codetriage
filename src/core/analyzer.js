@@ -35,8 +35,8 @@ export function assertAnalyzer(analyzer) {
   if (typeof analyzer.id !== 'string' || analyzer.id === '') {
     throw new AnalyzerContractError('an analyzer needs a non-empty string id');
   }
-  if (!Array.isArray(analyzer.provides) || analyzer.provides.length === 0) {
-    throw new AnalyzerContractError(`${analyzer.id} needs a non-empty provides list`);
+  if (!Array.isArray(analyzer.provides)) {
+    throw new AnalyzerContractError(`${analyzer.id} needs a provides array`);
   }
   for (const field of analyzer.provides) {
     if (!FIELDS.includes(field)) {
