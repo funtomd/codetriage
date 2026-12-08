@@ -171,7 +171,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 1.1, 1.2, 1.3, 2.4, 5.1, 5.2, 6.3, 7.2, 10.1_
   - _Tests: mvp_
 
-- [ ] 13. The conformance and determinism proofs
+- [~] 13. The conformance and determinism proofs <!-- owner: conductor -->
   - Files: `test/conformance.test.js`, `test/determinism.test.js`, `test/fixtures/conformance/a.ts`, `test/fixtures/conformance/b.ts`, `test/fixtures/conformance/c.ts`
   - Outputs: `test/conformance.test.js`, `test/determinism.test.js`, `test/fixtures/conformance/a.ts`, `test/fixtures/conformance/b.ts`, `test/fixtures/conformance/c.ts`
   - Inputs: `src/core/slice.js`, `src/adapters/index.js`
