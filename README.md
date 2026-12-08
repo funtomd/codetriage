@@ -3,7 +3,7 @@
 Agent-first code health: one command turns a repository into **a ranked list of files worth fixing
 first**, and the same data into **an MCP tool an agent can call** — no server, no dashboard required.
 
-> Status: pre-alpha. The contract below is the draft; nothing is published yet.
+> Status: pre-alpha. Nothing is published yet.
 
 ## Why
 
@@ -14,7 +14,7 @@ Existing tools each answer one question:
 | `dependency-cruiser` | what depends on what, where the cycles are | nothing about size or duplication |
 | `jscpd` | where the duplicated code is | nothing about structure |
 | `knip` | what is unused | nothing about complexity |
-| `sonar` / CodeCharta | complexity, smells | needs a server, or a 18 MB JSON no agent can read |
+| `sonar` / CodeCharta | complexity, smells | needs a server, or an 18 MB JSON no agent can read |
 
 An agent asked to "make this repo healthier" has to run four tools, read four formats and join them
 itself — and the answers are not comparable across repositories. `codetriage` is the join and the
@@ -22,37 +22,59 @@ ranking, nothing else.
 
 ## What it produces
 
-1. **`metrics.ndjson`** — one line per file, one schema, versioned `metrics/v1`:
+1. **`metrics.ndjson`** — one line per file, one schema, versioned `metrics/v1`, the eleven keys in
+   this exact alphabetical order:
 
    ```
-   {"v":1,"path":"src/a/b.ts","loc":689,"rloc":581,"complexity":485,"logic_complexity":353,
-    "max_cx_per_fn":43,"long_method":9,"in_cycle":true,"dup_lines":12}
+   {"complexity":null,"dup_lines":12,"in_cycle":true,"language":"typescript","loc":689,"logic_complexity":null,"long_method":null,"max_cx_per_fn":null,"path":"src/a/b.ts","rloc":581,"v":1}
    ```
 
-   `null` means "this source was not run", never "zero".
+   `null` means "this source was not run", never "zero". Rows are sorted by `path`, the file is UTF-8
+   with no byte-order mark, and every line ends with one `\n`.
 
-2. **`triage.html`** — the same data for a human: a ranked table and the cycle graph. Optional,
-   generated locally, no network.
+2. **`triage.html`** — the same data for a human: the counts, the analyzer status block (with the
+   reason of every analyzer that is not `ok`), the ranking weights that were used, the ranked table,
+   the cycle groups and the clone pairs. One self-contained file: inline styles, no script, no network
+   reference, no timestamp, no machine path.
 
-3. **MCP tools** (the primary interface):
+3. **MCP tools** (the primary interface), JSON-RPC 2.0 over stdio, one frame per line:
 
    | tool | returns |
    |---|---|
-   | `worst_files(metric, n, path?)` | top-n files by a composite or a single metric, with the fields above |
-   | `cycles()` | cycle groups (module/entity/other) with the chain |
-   | `duplicates(path?)` | clone pairs touching a path, with line ranges |
+   | `worst_files(metric?, n?, path?)` | top-n files by the composite score or a single metric, each record with its score, plus the weights, the total and the excluded count |
+   | `cycles()` | cycle groups (kind `module`) with the member chain |
+   | `duplicates(path?)` | clone pairs touching a path, with their line ranges |
+
+## The analyzers
+
+Three ship inside the package and need no install (the last one only needs a Python interpreter):
+
+| id | provides | languages |
+|---|---|---|
+| `own/lines` | `loc`, `rloc` | all four |
+| `own/cycles` | `in_cycle` | all four (a graph consumer) |
+| `own/python-imports` | the Python import graph | python |
+
+Two are **optional peer dependencies** the user installs:
+
+| peer | provides | languages |
+|---|---|---|
+| `dependency-cruiser` | the module graph | typescript, javascript, vue |
+| `jscpd` | `dup_lines` and the clone pairs | all four |
+
+The pagination is exactly the graph: `own/cycles` and any graph consumer run after the producers
+`dependency-cruiser` and `own/python-imports`.
 
 ## Design rules
 
-- **Never re-analyse.** The analyzers are external commands and stay external (peer deps):
-  `dependency-cruiser` for the graph, `jscpd` for duplicates, optionally `knip` for dead code and
-  `ccsh` for cognitive complexity.
-- **Graceful absence.** Without `ccsh` the complexity fields are `null` and the tool still works.
-  No Java, no Docker, no database.
+- **Never re-analyse.** The external analyzers stay external (optional peers); the built-in ones are
+  small and self-contained.
+- **Graceful absence.** A missing, broken or slow analyzer yields `null` fields, a warning on stderr,
+  a recorded status, and exit code `0`. The command never aborts because a peer is not installed.
 - **One schema, one version.** `metrics/v1` is a contract; adding a field is a minor version,
   renaming is a major one.
-- **Deterministic.** Same repo, same commit → byte-identical NDJSON, so a snapshot can be committed
-  and diffed.
+- **Deterministic.** Same repo, same commit → byte-identical NDJSON and HTML, so a snapshot can be
+  committed and diffed.
 
 ## Non-goals
 
@@ -61,14 +83,39 @@ ranking, nothing else.
 - not a dashboard product: the HTML is a by-product for humans;
 - not a fixer: it ranks, it never edits code.
 
-## Install (planned)
+## Commands
 
 ```sh
-npx codetriage slice .          # writes metrics.ndjson + triage.html
-npx codetriage mcp              # starts the MCP server over stdio
+codetriage slice [path] [--out <dir>] [--config <file>]   # write metrics.ndjson + triage.html
+codetriage mcp   [path] [--config <file>]                 # serve the three tools over stdio
+codetriage --help
+codetriage --version
 ```
+
+`path` defaults to `.`, so `codetriage slice` slices the working directory. `--out` defaults to
+`path`. The configuration file defaults to `<path>/codetriage.config.json` and is optional. `slice`
+writes nothing to stdout (so it pipes cleanly); its warnings and a summary line go to stderr.
+
+## Configuration
+
+An optional `codetriage.config.json` at the target root:
+
+```json
+{
+  "include": ["**/*.ts", "**/*.py"],
+  "ignore": ["generated/**"],
+  "analyzers": { "jscpd": { "enabled": false }, "own/mine": { "module": "./tools/mine.js" } },
+  "ranking": { "weights": { "rloc": 40, "dup_lines": 30, "in_cycle": 30 } },
+  "owner": { "in_cycle": "own/cycles" }
+}
+```
+
+Every key is optional. An unknown key, an unknown analyzer id or field, or a module that cannot be
+imported is `E_CONFIG` (exit 2). `owner` resolves a deliberate overlap between two analyzers; without
+it, two enabled analyzers claiming one field for one language is `E_REGISTRY_CONFLICT` (exit 2).
 
 ## Pilot gate before 0.1
 
 Not published until it produces a meaningful top-20 on three repositories with different stacks
-(NestJS/TS, Vue/TS, Python) and degrades correctly when `ccsh` and `knip` are missing.
+(NestJS/TypeScript, Nuxt/Vue, Python) and degrades correctly — exit `0` with `null` fields and a
+warning — when `dependency-cruiser` or `jscpd` is missing.
