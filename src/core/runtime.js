@@ -1,0 +1,99 @@
+// The only module that touches the filesystem, a child process or the system
+// temporary directory. Every other module receives this access through the ports
+// this factory returns, so the rest of the package is testable with a fake
+// runtime and no temporary files.
+
+import {
+  readFileSync,
+  readdirSync,
+  statSync,
+  realpathSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+} from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+// Build a runtime object. Overrides let a test replace any single port.
+export function createRuntime(overrides = {}) {
+  return {
+    // --- filesystem ---
+    readText(target) {
+      return readFileSync(target, 'utf8');
+    },
+    readBytes(target) {
+      return readFileSync(target);
+    },
+    exists(target) {
+      return existsSync(target);
+    },
+    stat(target) {
+      const info = statSync(target);
+      return { isDirectory: info.isDirectory(), isFile: info.isFile(), size: info.size };
+    },
+    realpath(target) {
+      return realpathSync(target);
+    },
+    readdir(target) {
+      return readdirSync(target, { withFileTypes: true }).map((entry) => ({
+        name: entry.name,
+        directory: entry.isDirectory(),
+        file: entry.isFile(),
+        symlink: entry.isSymbolicLink(),
+      }));
+    },
+    writeText(target, text) {
+      writeFileSync(target, text);
+    },
+    mkdirp(target) {
+      mkdirSync(target, { recursive: true });
+    },
+    remove(target) {
+      rmSync(target, { recursive: true, force: true });
+    },
+
+    // --- process ---
+    // Never throws for a non-zero exit: the caller reads `status`. A spawn fault
+    // (binary missing) surfaces as a non-zero status with the message in stderr.
+    execFile(file, args = [], options = {}) {
+      try {
+        const stdout = execFileSync(file, args, {
+          cwd: options.cwd,
+          env: options.env,
+          input: options.input,
+          timeout: options.timeout,
+          maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+        return { status: 0, stdout: stdout ?? '', stderr: '' };
+      } catch (error) {
+        return {
+          status: typeof error.status === 'number' ? error.status : 1,
+          stdout: error.stdout ? String(error.stdout) : '',
+          stderr: error.stderr ? String(error.stderr) : String(error.message ?? error),
+        };
+      }
+    },
+
+    // --- temp + path helpers ---
+    tmpdir() {
+      return tmpdir();
+    },
+    mkdtemp(prefix) {
+      return mkdtempSync(path.join(tmpdir(), prefix));
+    },
+    join: path.join,
+    resolve: path.resolve,
+    relative: path.relative,
+    dirname: path.dirname,
+    basename: path.basename,
+    sep: path.sep,
+
+    ...overrides,
+  };
+}
