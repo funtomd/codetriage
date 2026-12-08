@@ -129,7 +129,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 4.1, 2.2_
   - _Tests: mvp_
 
-- [~] 10. The HTML report <!-- owner: conductor -->
+- [x] 10. The HTML report
   - Files: `src/consumers/html.js`, `test/html.test.js`
   - Outputs: `src/consumers/html.js`, `test/html.test.js`
   - Inputs: `test/fixtures/slice-sample.js`
