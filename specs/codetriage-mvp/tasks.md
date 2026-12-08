@@ -34,7 +34,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 4.2, 4.3, 5.3, 5.4_
   - _Tests: mvp_
 
-- [~] 3. The runtime ports, the candidate walk and the language map <!-- owner: conductor -->
+- [x] 3. The runtime ports, the candidate walk and the language map
   - Files: `src/core/files.js`, `src/core/runtime.js`, `test/files.test.js`, `test/fixtures/walk/src/a.ts`, `test/fixtures/walk/src/b.py`, `test/fixtures/walk/node_modules/c.js`, `test/fixtures/walk/notes.md`, `test/fixtures/walk/.cache/d.ts`
   - Outputs: `src/core/files.js`, `src/core/runtime.js`, `test/files.test.js`, `test/fixtures/walk/src/a.ts`, `test/fixtures/walk/src/b.py`, `test/fixtures/walk/node_modules/c.js`, `test/fixtures/walk/notes.md`, `test/fixtures/walk/.cache/d.ts`
   - Inputs: none
