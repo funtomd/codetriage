@@ -115,7 +115,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 7.1, 7.3, 7.4_
   - _Tests: mvp_
 
-- [ ] 9. The duplication adapter
+- [~] 9. The duplication adapter <!-- owner: conductor -->
   - Files: `src/adapters/jscpd/index.js`, `test/adapters/jscpd.test.js`, `test/fixtures/dup-js/one.js`, `test/fixtures/dup-js/two.js`
   - Outputs: `src/adapters/jscpd/index.js`, `test/adapters/jscpd.test.js`, `test/fixtures/dup-js/one.js`, `test/fixtures/dup-js/two.js`
   - Inputs: `src/core/analyzer.js`, `src/core/guard.js`
