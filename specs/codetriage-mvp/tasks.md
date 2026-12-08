@@ -100,7 +100,7 @@ owning test per behaviour, boundary enumeration in the adapter tests, and no fuz
   - _Requirements: 2.3_
   - _Tests: mvp_
 
-- [ ] 8. The Python import adapter
+- [~] 8. The Python import adapter <!-- owner: conductor -->
   - Files: `src/adapters/python-imports/index.js`, `src/adapters/python-imports/scan.py`, `test/adapters/python-imports.test.js`, `test/fixtures/py-pkg/app.py`, `test/fixtures/py-pkg/src/pkg/__init__.py`, `test/fixtures/py-pkg/src/pkg/core.py`, `test/fixtures/py-pkg/src/pkg/models.py`, `test/fixtures/py-pkg/src/pkg/util.py`
   - Outputs: `src/adapters/python-imports/index.js`, `src/adapters/python-imports/scan.py`, `test/adapters/python-imports.test.js`, `test/fixtures/py-pkg/app.py`, `test/fixtures/py-pkg/src/pkg/__init__.py`, `test/fixtures/py-pkg/src/pkg/core.py`, `test/fixtures/py-pkg/src/pkg/models.py`, `test/fixtures/py-pkg/src/pkg/util.py`
   - Inputs: `src/core/analyzer.js`, `src/core/guard.js`
