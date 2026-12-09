@@ -57,3 +57,20 @@ test('Python present but lizard missing is unavailable and lizard is not run', a
   assert.equal(result.reason, 'lizard-missing');
   assert.ok(!runtime.calls.some((call) => call.includes('-Ecognitive')), 'lizard never parsed files');
 });
+
+test('migrations are out of the complexity scope (measured null, not zero)', async () => {
+  const CSV = '50,4,200,1,50,"run@1-50@migrations/x.ts","migrations/x.ts","run","run( )",1,50,9';
+  const runtime = makeRuntime({ python: { py: 0 }, lizard: true, lizardRuns: { typescript: { status: 0, stdout: CSV } } });
+  const ctx = {
+    root: '.',
+    files: ['src/a.ts', 'migrations/x.ts'],
+    languages: new Map([['src/a.ts', 'typescript'], ['migrations/x.ts', 'typescript']]),
+    inputs: {},
+    options: {},
+    runtime,
+  };
+  const result = await analyzer.run(ctx);
+  assert.equal(result.status, 'ok');
+  assert.ok(!('migrations/x.ts' in result.values), 'the migration file is not measured for complexity');
+  assert.ok('src/a.ts' in result.values);
+});

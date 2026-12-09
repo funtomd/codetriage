@@ -11,6 +11,17 @@ export const requires = [];
 
 const LONG_METHOD_NLOC = 10;
 
+// Migrations are out of the complexity scope (owner decision, 09.12.2026): one-off
+// migrations are expected to be cyclomatic, so they would dominate the complexity
+// ranking with code nobody maintains. Their size, duplication and cycles are still
+// measured. Configurable exclusion is a later concern; this is a fixed default.
+const COMPLEXITY_EXCLUDED_DIRS = new Set(['migrations', 'migration']);
+
+function topSegment(file) {
+  const slash = file.indexOf('/');
+  return slash === -1 ? '' : file.slice(0, slash);
+}
+
 export function supports(language) {
   return language === 'typescript' || language === 'python';
 }
@@ -98,6 +109,7 @@ export async function run(context) {
 
   const byLanguage = { typescript: [], python: [] };
   for (const file of context.files) {
+    if (COMPLEXITY_EXCLUDED_DIRS.has(topSegment(file))) continue;
     const language = context.languages?.get?.(file) ?? (file.endsWith('.py') ? 'python' : file.endsWith('.ts') || file.endsWith('.tsx') ? 'typescript' : null);
     if (language === 'typescript' || language === 'python') byLanguage[language].push(file);
   }
