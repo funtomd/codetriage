@@ -70,12 +70,13 @@ back `null` with one warning — never a `0` that would read as "measured, no co
 
 The four complexity fields `own/lizard` fills, per file:
 
-- `complexity` — **cognitive** complexity: the sum of CogC over the file's functions;
-- `logic_complexity` — **cyclomatic** complexity: the sum of CCN over the file's functions;
-- `max_cx_per_fn` — the highest **cognitive** complexity of any single function in the file (a cognitive maximum, not a branch count);
-- `long_method` — how many functions are longer than 10 NLOC.
+- `complexity` — **cyclomatic** complexity, the classic count: the sum of CCN over the file's functions;
+- `logic_complexity` — **cognitive** complexity, the scale Sonar thresholds are written on: the sum of CogC;
+- `max_cx_per_fn` — the highest **cyclomatic** complexity of any single function in the file (not a branch count and not a cognitive maximum);
+- `long_method` — how many functions are longer than 10 NLOC (strictly greater; the 10 is an owner decision, not lizard's `-L` default of 1000).
 
-`null` in any of them means "not measured"; `0` always means "measured, and genuinely zero".
+`null` in any of them means "not measured"; `0` always means "measured, and genuinely zero". A file whose
+extension no lizard reader owns stays `null` with one warning naming it.
 
 The pagination is exactly the graph: `own/cycles` and any graph consumer run after the producers
 `dependency-cruiser` and `own/python-imports`.

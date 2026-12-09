@@ -19,7 +19,7 @@ test('the analyzers are real dependencies, not devDependencies or peers', () => 
 
 test('the manifest declares the bin, library export, engine floor, test and postinstall scripts', () => {
   assert.equal(manifest.version, '0.1.0', 'the first release carries a real version');
-  assert.equal(manifest.engines.node, '>=22', 'the floor the graph producer itself requires');
+  assert.equal(manifest.engines.node, '^22.12.0 || ^24 || >=26', 'the floor dependency-cruiser 18 and its commander actually allow');
   assert.equal(manifest.bin.codetriage, 'bin/codetriage.js');
   assert.equal(manifest.exports['.'], './src/index.js');
   assert.ok(manifest.engines && manifest.engines.node, 'an engine floor is declared');

@@ -84,3 +84,29 @@ test('the unavailable set names the fields no file measured', () => {
   assert.ok(result.unavailable.includes('max_cx_per_fn'));
   assert.ok(!result.unavailable.includes('rloc'));
 });
+
+
+test('a field null in every record is unavailable, a field null in some is not', () => {
+  // 12.11: the run-level rule, and the invariant that both records are scored against the
+  // same maximum, so a partial null cannot silently change the denominator.
+  const allNull = rank({ files: [file({ path: 'a.ts' }), file({ path: 'b.ts' })] });
+  assert.ok(allNull.unavailable.includes('complexity'), 'nobody measured it, so it is unavailable');
+  assert.ok(allNull.unavailable.includes('long_method'));
+
+  const partial = rank({
+    files: [
+      file({ path: 'src/a.ts', rloc: 400, complexity: 2, logic_complexity: 1, max_cx_per_fn: 2, long_method: 0 }),
+      file({ path: 'migrations/b.ts', rloc: 400 }),
+    ],
+  });
+  assert.ok(!partial.unavailable.includes('complexity'), 'measured for one file, so the term is active');
+  assert.ok(!partial.unavailable.includes('long_method'));
+  assert.equal(partial.files.find((entry) => entry.path === 'migrations/b.ts').complexity, null, 'the record keeps its null');
+
+  // The null contributes 0 to its own term; rloc is 400 in both, so only that term differs
+  // and the missing one cannot push the file above the measured one by shifting the scale.
+  const measured = partial.files.find((entry) => entry.path === 'src/a.ts');
+  const unmeasured = partial.files.find((entry) => entry.path === 'migrations/b.ts');
+  assert.equal(unmeasured.score, 0.35, 'only rloc 400/400 contributes');
+  assert.ok(measured.score > unmeasured.score, 'the measured file is ranked worse, not better');
+});

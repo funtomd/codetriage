@@ -113,6 +113,17 @@ function chunks(items) {
   return groups;
 }
 
+// A CSV row that is there but carries fewer than twelve columns means the installed lizard
+// does not report the cognitive value this adapter reads. An empty output is not such a
+// case: a repo whose files hold no function legitimately prints nothing.
+function hasTwelveColumns(csv) {
+  for (const line of String(csv ?? '').split(/\r?\n/)) {
+    if (line.trim() === '') continue;
+    return splitCsv(line).length >= 12;
+  }
+  return true;
+}
+
 // lizard CSV is headerless: NLOC,CCN,token,PARAM,length,location,file,function,longname,start,end,CogC
 function accumulate(csv, keyOf, values) {
   for (const line of String(csv ?? '').split(/\r?\n/)) {
@@ -125,9 +136,11 @@ function accumulate(csv, keyOf, values) {
     const ccn = Number(fields[1]);
     const cog = Number(fields[11]);
     if (!Number.isFinite(nloc) || !Number.isFinite(ccn) || !Number.isFinite(cog)) continue;
-    target.complexity += cog;
-    target.logic_complexity += ccn;
-    target.max_cx_per_fn = Math.max(target.max_cx_per_fn, cog);
+    // The contract's meaning (metrics-v1): `complexity` is cyclomatic, `logic_complexity` is
+    // cognitive, and `max_cx_per_fn` is the highest cyclomatic count of one function.
+    target.complexity += ccn;
+    target.logic_complexity += cog;
+    target.max_cx_per_fn = Math.max(target.max_cx_per_fn, ccn);
     if (nloc > LONG_METHOD_NLOC) target.long_method += 1;
   }
 }
@@ -135,12 +148,22 @@ function accumulate(csv, keyOf, values) {
 export async function run(context) {
   const { runtime, root } = context;
   const interpreter = findPython(runtime, root);
-  if (!interpreter || !hasLizard(runtime, interpreter, root)) {
+  // Two distinct failures, two codes from the contract: no interpreter at all, and an
+  // interpreter that cannot import the module. Neither invents a reason of its own.
+  if (!interpreter) {
     return {
       status: 'unavailable',
-      reason: 'lizard-missing',
+      reason: 'interpreter-missing',
       values: {},
-      warnings: [`${id}: ${interpreter ? 'lizard is not installed' : 'Python 3 / lizard is not available'}`],
+      warnings: [`${id}: no Python interpreter found (python3, python, py -3), so complexity is not measured`],
+    };
+  }
+  if (!hasLizard(runtime, interpreter, root)) {
+    return {
+      status: 'unavailable',
+      reason: 'binary-missing',
+      values: {},
+      warnings: [`${id}: the lizard module is not installed for ${interpreter.file}, so complexity is not measured`],
     };
   }
 
@@ -194,9 +217,19 @@ export async function run(context) {
       );
       if (result.status !== 0) {
         if (/No module named .?lizard|ENOENT|not recognized/i.test(result.stderr || '')) {
-          return { status: 'unavailable', reason: 'lizard-missing', values: {}, warnings: [`${id}: lizard is not available`] };
+          return { status: 'unavailable', reason: 'binary-missing', values: {}, warnings: [`${id}: the lizard module is not available`] };
         }
         return { status: 'failed', reason: 'exit-nonzero', values: {}, warnings: [`${id}: lizard exited with status ${result.status}`] };
+      }
+      // A CSV that does not carry the twelve columns (an older lizard without the cognitive
+      // column) is not the format this adapter reads: fail loudly rather than count zeros.
+      if (!hasTwelveColumns(result.stdout)) {
+        return {
+          status: 'failed',
+          reason: 'bad-output',
+          values: {},
+          warnings: [`${id}: lizard reported a CSV without the cognitive column; the four complexity fields stay null`],
+        };
       }
       accumulate(result.stdout, keyOf, values);
     }

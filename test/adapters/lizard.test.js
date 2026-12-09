@@ -47,18 +47,18 @@ test('file sums, max and long-method count come from the lizard rows', async () 
   assert.deepEqual(result.values['c.py'], { complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 });
 });
 
-test('no Python interpreter is unavailable with reason lizard-missing', async () => {
+test('no Python interpreter is unavailable with the contract\'s interpreter-missing', async () => {
   const result = await analyzer.run(context(makeRuntime({ python: {} })));
   assert.equal(result.status, 'unavailable');
-  assert.equal(result.reason, 'lizard-missing');
+  assert.equal(result.reason, 'interpreter-missing');
   assert.deepEqual(result.values, {});
 });
 
-test('Python present but lizard missing is unavailable and lizard is not run', async () => {
+test('Python present but the lizard module missing is unavailable with binary-missing', async () => {
   const runtime = makeRuntime({ python: { py: 0 }, lizard: false });
   const result = await analyzer.run(context(runtime));
   assert.equal(result.status, 'unavailable');
-  assert.equal(result.reason, 'lizard-missing');
+  assert.equal(result.reason, 'binary-missing');
   assert.ok(!runtime.calls.some((call) => call.includes('-Ecognitive')), 'lizard never parsed files');
 });
 
@@ -98,7 +98,7 @@ test('JavaScript (.cjs) and Vue files are measured through their own readers', a
   const result = await analyzer.run(ctx);
   assert.equal(result.status, 'ok');
   assert.deepEqual(result.values['src/tool.cjs'], { complexity: 2, logic_complexity: 2, max_cx_per_fn: 2, long_method: 0 });
-  assert.deepEqual(result.values['src/Card.vue'], { complexity: 5, logic_complexity: 3, max_cx_per_fn: 5, long_method: 1 });
+  assert.deepEqual(result.values['src/Card.vue'], { complexity: 3, logic_complexity: 5, max_cx_per_fn: 3, long_method: 1 });
   const run = runtime.calls.find((call) => call.includes('-Ecognitive'));
   assert.ok(run.includes('src/tool.cjs') && run.includes('src/Card.vue'), 'both files are passed to lizard');
 });
@@ -121,7 +121,7 @@ test('every file travels as an explicit path, never a directory', async () => {
   };
   await analyzer.run(ctx);
   const runs = runtime.calls.filter((call) => call.includes('-Ecognitive'));
-  assert.equal(runs.length, 1, `one invocation: ${runs.join(' | ')}`);
+  assert.equal(runs.length, 1, `one invocation:{runs.join(' | ')}`);
   assert.ok(!runs[0].includes('-l '), 'no -l: the reader comes from the extension');
   for (const file of ctx.files) assert.ok(runs[0].includes(file), `${file} is passed explicitly`);
   assert.ok(!/ src(\s|$)/.test(runs[0]), 'no bare directory argument');
@@ -142,7 +142,7 @@ test('a .mts with an arrow function is measured by the TypeScript reader, not th
   });
   const result = await analyzer.run({ root: '.', files: ['src/arrow.mts'], languages: new Map(), inputs: {}, options: {}, runtime });
   assert.equal(result.status, 'ok');
-  assert.deepEqual(result.values['src/arrow.mts'], { complexity: 1, logic_complexity: 2, max_cx_per_fn: 1, long_method: 0 });
+  assert.deepEqual(result.values['src/arrow.mts'], { complexity: 2, logic_complexity: 1, max_cx_per_fn: 2, long_method: 0 });
   assert.equal(written.length, 1, 'the file was copied');
   assert.match(String(written[0]).replace(/\\/g, '/'), /\.ts$/, 'the copy carries a .ts name');
   const run = runtime.calls.find((call) => call.includes('-Ecognitive'));
@@ -181,13 +181,32 @@ test('the real reader measures .tsx, .jsx, .mts (arrow included) and a plain .ts
     return;
   }
   assert.equal(result.status, 'ok', JSON.stringify(result.warnings));
-  assert.equal(result.values['Comp.tsx'].complexity, 5, 'CogC of the component');
-  assert.equal(result.values['Comp.tsx'].logic_complexity, 5, 'CCN of the component');
-  assert.ok(result.values['Widget.jsx'].logic_complexity >= 2, 'a .jsx branch is measured');
-  assert.equal(result.values['util.mts'].logic_complexity, 1, '.mts is parsed, and its CCN is 1');
-  assert.equal(result.values['arrow.mts'].logic_complexity, 2, 'the arrow is read by the TypeScript reader');
-  assert.equal(result.values['arrow.mts'].max_cx_per_fn, 1);
-  assert.ok(result.values['plain.ts'].logic_complexity >= 2);
+  // cyclomatic first, cognitive second: the contract's order, proved by pair.ts
+  assert.equal(result.values['Comp.tsx'].complexity, 5, 'CCN of the component');
+  assert.equal(result.values['Comp.tsx'].logic_complexity, 5, 'CogC of the component');
+  assert.equal(result.values['Comp.tsx'].max_cx_per_fn, 5, 'the highest CCN of one function');
+  assert.equal(result.values['Widget.jsx'].complexity, 2, 'a .jsx branch is measured');
+  assert.equal(result.values['Widget.jsx'].logic_complexity, 1, 'one flat branch is cognitive 1');
+  assert.equal(result.values['util.mts'].complexity, 1, '.mts is parsed, and its CCN is 1');
+  assert.equal(result.values['util.mts'].logic_complexity, 0, 'and it has no branch, so cognitive 0 is real');
+  assert.equal(result.values['arrow.mts'].complexity, 2, 'the arrow is read by the TypeScript reader');
+  assert.equal(result.values['arrow.mts'].logic_complexity, 1);
+  assert.equal(result.values['arrow.mts'].max_cx_per_fn, 2);
+  assert.equal(result.values['pair.ts'].complexity, 4, 'three sequential branches: CCN 4');
+  assert.equal(result.values['pair.ts'].logic_complexity, 3, 'and cognitive 3, so the two cannot be equal');
+  assert.equal(result.values['pair.ts'].max_cx_per_fn, 4);
   assert.ok(!('notes.foo' in result.values), 'the unreadable extension is null');
   assert.ok(result.warnings.some((warning) => /\.foo/.test(warning)), 'and it is named');
+});
+
+
+test('a CSV without the cognitive column is bad-output, not silent zeros', async () => {
+  // Eleven columns: an older lizard that predates the cognitive column.
+  const OLD = '37,2,138,4,41,"calc@90-130@a.ts","a.ts","calc","calc( x , y )",90,130';
+  const runtime = makeRuntime({ python: { py: 0 }, lizard: true, lizardRuns: { all: { status: 0, stdout: OLD } } });
+  const result = await analyzer.run(context(runtime));
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'bad-output');
+  assert.deepEqual(result.values, {}, 'no file is written as a measured zero');
+  assert.match(result.warnings[0], /cognitive column/);
 });
