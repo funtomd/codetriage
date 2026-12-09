@@ -67,17 +67,25 @@ The pagination is exactly the graph: `own/cycles` and any graph consumer run aft
 
 ## External dependencies
 
-| tool | provides | install | repository |
-|---|---|---|---|
-| dependency-cruiser | import graph, cycles | `npm i -D dependency-cruiser` | https://github.com/sverweij/dependency-cruiser |
-| jscpd | duplicated lines, clone pairs | `npm i -D jscpd` | https://github.com/kucherenko/jscpd |
-| lizard | cyclomatic and cognitive complexity | `pip install lizard` (Python 3.8+) | https://github.com/terryyin/lizard |
-| Python 3 | runs lizard and the Python import scan | https://www.python.org/downloads/ | https://www.python.org/ |
+| tool | provides | repository |
+|---|---|---|
+| dependency-cruiser | import graph, cycles | https://github.com/sverweij/dependency-cruiser |
+| jscpd | duplicated lines, clone pairs | https://github.com/kucherenko/jscpd |
+| lizard | cyclomatic and cognitive complexity | https://github.com/terryyin/lizard |
+| Python 3 | runs lizard and the Python import scan | https://www.python.org/ |
 
-Every one is optional: when a tool is absent its fields are `null` (never a failure) and a warning names it.
-`codetriage doctor` reports what is present and how to install the rest; `codetriage setup` installs lizard
-on request. CodeCharta and Sonar are deliberately not used — they need Java or a server; these four are a
-single binary (or a Python module) an agent can run with no daemon.
+`dependency-cruiser` and `jscpd` are dependencies of this package — installing `codetriage` fetches them, so
+there is nothing to fetch by hand. The postinstall script then checks Python and lizard: when either is missing
+it prints what is missing, which fields that disables (`complexity`, `logic_complexity`, `max_cx_per_fn`,
+`long_method`) and the exact command about to run, then asks **Install now? [Y/n]** — on yes it installs Python
+with the platform's package manager (winget on Windows, brew on macOS, apt/dnf/pacman on Linux, never with
+`sudo`) and then lizard, and verifies both. In CI or a non-interactive shell it prints that summary and installs
+nothing. `codetriage setup` reruns this by hand after `--ignore-scripts` or a declined prompt; `codetriage doctor`
+is read-only. `CODETRIAGE_SKIP_SETUP=1` skips it; `CODETRIAGE_YES=1` answers yes without asking. When a tool
+stays absent its fields are `null` (never a failure) and a warning names it.
+
+CodeCharta and Sonar are deliberately not used — they need Java or a server; these stay a single binary (or a
+Python module) an agent can run with no daemon.
 
 ## Design rules
 

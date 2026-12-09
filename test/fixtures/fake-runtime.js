@@ -1,13 +1,18 @@
-// A hand-written runtime port for the detection / adapter / command tests. It routes
-// execFile by command shape so a test can model "python present or not", "lizard
-// present or not", the lizard CSV run, and pip, without touching the network.
+// A hand-written runtime port for the detection / installer / adapter tests. It routes
+// execFile by command shape so a test models Python present or not, lizard present or
+// not, a package-manager install, and pip — with no network and no real process.
+//   python            : file -> `--version` exit status map
+//   installMakesPython: a winget/brew/apt run makes `py -3` answer afterwards
+//   pipThenLizard     : a pip run makes `-m lizard --version` answer afterwards
 
 import path from 'node:path';
 
+const MANAGERS = new Set(['winget', 'brew', 'apt-get', 'apt', 'dnf', 'pacman']);
+
 export function makeRuntime(options = {}) {
-  const python = options.python ?? {}; // file -> exit status for `--version`
-  const lizard = options.lizard ?? false; // whether `-m lizard --version` answers 0
-  const lizardRuns = options.lizardRuns ?? {}; // language -> { status, stdout, stderr }
+  const pythonState = { ...(options.python ?? {}) };
+  let lizardState = options.lizard ?? false;
+  const lizardRuns = options.lizardRuns ?? {};
   const pip = options.pip ?? { status: 0, stdout: '', stderr: '' };
   const exists = options.exists ?? (() => false);
   const where = options.where ?? false;
@@ -31,22 +36,27 @@ export function makeRuntime(options = {}) {
       if (file === 'where' || file === 'which') {
         return { status: where ? 0 : 1, stdout: where ? 'C:/bin/tool.cmd' : '', stderr: '' };
       }
+      if (MANAGERS.has(file)) {
+        if (options.installMakesPython) pythonState.py = 0;
+        return options.manager ?? { status: 0, stdout: '', stderr: '' };
+      }
+      if (args.includes('pip')) {
+        if (options.pipThenLizard) lizardState = true;
+        return pip;
+      }
       const last = args[args.length - 1];
       if (last === '--version' && !args.includes('lizard')) {
-        const status = Object.prototype.hasOwnProperty.call(python, file) ? python[file] : 1;
+        const status = Object.prototype.hasOwnProperty.call(pythonState, file) ? pythonState[file] : 1;
         return { status, stdout: status === 0 ? 'Python 3' : '', stderr: status === 0 ? '' : 'not found' };
       }
       if (args.includes('lizard') && args.includes('--version')) {
-        return { status: lizard ? 0 : 1, stdout: lizard ? 'lizard 1' : '', stderr: lizard ? '' : "No module named lizard" };
+        return { status: lizardState ? 0 : 1, stdout: lizardState ? 'lizard 1' : '', stderr: lizardState ? '' : 'No module named lizard' };
       }
       if (args.includes('-Ecognitive')) {
         const languageIndex = args.indexOf('-l');
         const language = languageIndex === -1 ? null : args[languageIndex + 1];
         const run = lizardRuns[language] ?? { status: 0, stdout: '', stderr: '' };
         return { status: run.status ?? 0, stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
-      }
-      if (args.includes('pip')) {
-        return pip;
       }
       return { status: 0, stdout: '', stderr: '' };
     },

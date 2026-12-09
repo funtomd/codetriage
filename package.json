@@ -12,6 +12,7 @@
   "files": [
     "bin",
     "src",
+    "scripts",
     "docs"
   ],
   "engines": {
@@ -19,19 +20,11 @@
   },
   "scripts": {
     "test": "node --test",
-    "postinstall": "node src/postinstall.js"
+    "postinstall": "node scripts/postinstall.js"
   },
-  "peerDependencies": {
+  "dependencies": {
     "dependency-cruiser": ">=18",
     "jscpd": ">=5"
-  },
-  "peerDependenciesMeta": {
-    "dependency-cruiser": {
-      "optional": true
-    },
-    "jscpd": {
-      "optional": true
-    }
   },
   "keywords": [
     "code-health",

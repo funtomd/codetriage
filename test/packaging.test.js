@@ -1,6 +1,6 @@
-// Requirement 10.2 and 10.3: the manifest declares no dependency and no
-// development dependency, the two external analyzers are optional peers, and the
-// suite runs on Node with nothing installed beyond Node itself.
+// The manifest: the analyzers are real dependencies now (not peers/devDeps), the
+// postinstall script ships, and the README dependency table carries links but no
+// install command for the user.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,34 +11,30 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
-test('the manifest declares no runtime and no development dependency', () => {
-  assert.equal(manifest.dependencies, undefined);
+test('the analyzers are real dependencies, not devDependencies or peers', () => {
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), ['dependency-cruiser', 'jscpd']);
   assert.equal(manifest.devDependencies, undefined);
+  assert.equal(manifest.peerDependencies, undefined);
 });
 
-test('the two external analyzers are optional peer dependencies', () => {
-  assert.ok(manifest.peerDependencies, 'peerDependencies is declared');
-  assert.ok(manifest.peerDependencies['dependency-cruiser'], 'dependency-cruiser is a peer');
-  assert.ok(manifest.peerDependencies.jscpd, 'jscpd is a peer');
-  assert.equal(manifest.peerDependenciesMeta['dependency-cruiser'].optional, true);
-  assert.equal(manifest.peerDependenciesMeta.jscpd.optional, true);
-});
-
-test('the manifest declares the bin entry, the library export and the engine floor', () => {
+test('the manifest declares the bin, library export, engine floor, test and postinstall scripts', () => {
   assert.equal(manifest.bin.codetriage, 'bin/codetriage.js');
   assert.equal(manifest.exports['.'], './src/index.js');
   assert.ok(manifest.engines && manifest.engines.node, 'an engine floor is declared');
-});
-
-test('the test suite is node --test with nothing to install', () => {
   assert.equal(manifest.scripts.test, 'node --test');
-  assert.equal(Object.keys(manifest.dependencies ?? {}).length, 0);
-  assert.equal(Object.keys(manifest.devDependencies ?? {}).length, 0);
+  assert.equal(manifest.scripts.postinstall, 'node scripts/postinstall.js');
 });
 
-test('the README documents the external dependency table', () => {
+test('the postinstall script is shipped in the package', () => {
+  assert.ok(manifest.files.includes('scripts'), 'scripts/ is in files');
+});
+
+test('the README dependency table has upstream links and no install command', () => {
   const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
   for (const url of ['github.com/sverweij/dependency-cruiser', 'github.com/kucherenko/jscpd', 'github.com/terryyin/lizard', 'www.python.org']) {
     assert.ok(readme.includes(url), `README links ${url}`);
   }
+  assert.ok(!/npm i -D/i.test(readme), 'no `npm i -D` command in the README');
+  assert.ok(!/npm install dependency-cruiser/i.test(readme), 'no tool install command in the README');
+  assert.ok(!/pip install/i.test(readme), 'no `pip install` command in the README');
 });

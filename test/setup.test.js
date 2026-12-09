@@ -1,6 +1,5 @@
-// `setup` behaviour in the paths a machine can test without a terminal or network:
-// non-TTY prints the pip command and installs nothing, a missing interpreter exits 2,
-// and an already-present lizard exits 0.
+// `setup` reruns the installer by hand: it installs on a TTY yes and prints (never
+// installs) without a TTY.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,40 +7,25 @@ import assert from 'node:assert/strict';
 import { run as setupRun } from '../src/commands/setup.js';
 import { makeRuntime } from './fixtures/fake-runtime.js';
 
-function sinks() {
-  let out = '';
-  let err = '';
-  return { stdout: { write(c) { out += c; } }, stderr: { write(c) { err += c; } }, get out() { return out; }, get err() { return err; } };
+function sink() {
+  let text = '';
+  return { write(chunk) { text += chunk; return true; }, get text() { return text; } };
 }
 
-test('non-TTY prints the pip command, runs nothing and exits 0', async () => {
-  const runtime = makeRuntime({ python: { py: 0 }, lizard: false });
-  const sink = sinks();
-  const code = await setupRun({ runtime, isTTY: false, env: {}, stdout: sink.stdout, stderr: sink.stderr, path: '.' });
+test('setup installs Python then lizard on a TTY yes', async () => {
+  const runtime = makeRuntime({ python: {}, installMakesPython: true, pipThenLizard: true });
+  const stdout = sink();
+  const code = await setupRun({ runtime, platform: 'win32', env: {}, isTTY: true, ask: async () => true, managers: { winget: true }, stdout });
   assert.equal(code, 0);
-  assert.match(sink.out, /pip install --user lizard/);
-  assert.ok(!runtime.calls.some((call) => call.includes('pip install')), 'installs nothing');
+  assert.ok(runtime.calls.some((call) => call.startsWith('winget ')), 'ran the manager');
+  assert.ok(runtime.calls.some((call) => call.includes('pip')), 'ran pip');
 });
 
-test('no Python exits 2 with the Python download hint', async () => {
-  const sink = sinks();
-  const code = await setupRun({ runtime: makeRuntime({ python: {} }), isTTY: false, env: {}, stdout: sink.stdout, stderr: sink.stderr });
-  assert.equal(code, 2);
-  assert.match(sink.err, /Python 3 is required/);
-});
-
-test('an already-installed lizard exits 0 without prompting', async () => {
-  const sink = sinks();
-  const code = await setupRun({ runtime: makeRuntime({ python: { py: 0 }, lizard: true }), isTTY: false, env: {}, stdout: sink.stdout, stderr: sink.stderr });
+test('setup without a TTY prints and installs nothing', async () => {
+  const runtime = makeRuntime({ python: {} });
+  const stdout = sink();
+  const code = await setupRun({ runtime, platform: 'win32', env: {}, isTTY: false, stdout });
   assert.equal(code, 0);
-  assert.match(sink.out, /already installed/);
-});
-
-test('CODETRIAGE_NO_PROMPT forces the print-only path even on a TTY', async () => {
-  const runtime = makeRuntime({ python: { py: 0 }, lizard: false });
-  const sink = sinks();
-  const code = await setupRun({ runtime, isTTY: true, env: { CODETRIAGE_NO_PROMPT: '1' }, stdout: sink.stdout, stderr: sink.stderr });
-  assert.equal(code, 0);
-  assert.match(sink.out, /pip install --user lizard/);
-  assert.ok(!runtime.calls.some((call) => call.includes('pip install')), 'installs nothing');
+  assert.match(stdout.text, /not installing/);
+  assert.ok(!runtime.calls.some((call) => call.includes('pip')), 'installs nothing');
 });
