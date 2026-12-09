@@ -1,0 +1,2 @@
+This file has no lizard reader. It exists so a test can prove that a file the
+complexity adapter cannot measure reports null, never a numeric zero.

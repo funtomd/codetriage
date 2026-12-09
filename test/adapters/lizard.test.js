@@ -4,8 +4,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 
 import analyzer from '../../src/adapters/lizard/index.js';
+import { createRuntime } from '../../src/core/runtime.js';
+import { walk } from '../../src/core/files.js';
 import { makeRuntime } from '../fixtures/fake-runtime.js';
 
 const CSV = [
@@ -98,4 +101,67 @@ test('JavaScript (.cjs) and Vue files are measured, each under its own lizard la
   assert.deepEqual(result.values['src/Card.vue'], { complexity: 5, logic_complexity: 3, max_cx_per_fn: 5, long_method: 1 });
   assert.ok(runtime.calls.some((call) => call.includes('-l javascript')), 'javascript requested from lizard');
   assert.ok(runtime.calls.some((call) => call.includes('-l vue')), 'vue requested from lizard');
+});
+
+// A numeric 0 may only mean "parsed, genuinely zero": lizard's readers own different
+// extensions, and a file no reader owns must come back null with a warning.
+test('.tsx and .jsx are asked of the tsx reader, .mts/.cts travel as explicit paths', async () => {
+  const runtime = makeRuntime({ python: { py: 0 }, lizard: true });
+  const ctx = {
+    root: '.',
+    files: ['src/Comp.tsx', 'src/Widget.jsx', 'src/util.mts', 'src/util.cts', 'src/plain.ts'],
+    languages: new Map(),
+    inputs: {},
+    options: {},
+    runtime,
+  };
+  await analyzer.run(ctx);
+  const tsx = runtime.calls.find((call) => call.includes('-l tsx'));
+  const ts = runtime.calls.find((call) => call.includes('-l typescript'));
+  assert.ok(tsx, 'the tsx reader was run');
+  assert.match(tsx, /-l tsx src$/, 'the tsx reader gets the directory');
+  assert.ok(ts, 'the typescript reader was run');
+  assert.match(ts, /src\/util\.mts/, 'mts is named explicitly (no reader discovers it)');
+  assert.match(ts, /src\/util\.cts/, 'cts is named explicitly too');
+  assert.ok(!runtime.calls.some((call) => call.includes('-l typescript') && /src\/Comp\.tsx|src\/Widget\.jsx/.test(call)), 'jsx never goes to the typescript reader');
+});
+
+test('a file no lizard reader owns is null with one warning, never a zero', async () => {
+  const runtime = makeRuntime({ python: { py: 0 }, lizard: true });
+  const ctx = {
+    root: '.',
+    files: ['src/a.ts', 'docs/notes.foo', 'docs/notes.bar'],
+    languages: new Map(),
+    inputs: {},
+    options: {},
+    runtime,
+  };
+  const result = await analyzer.run(ctx);
+  assert.equal(result.status, 'ok');
+  assert.ok(!('docs/notes.foo' in result.values), 'an unreadable file carries no value, so the field stays null');
+  assert.ok(!('docs/notes.bar' in result.values));
+  assert.equal(result.warnings.length, 1, 'exactly one warning');
+  assert.match(result.warnings[0], /2 files were not measured/);
+  assert.match(result.warnings[0], /\.foo/);
+  assert.match(result.warnings[0], /\.bar/);
+  assert.match(result.warnings[0], /never zero/);
+});
+
+test('the real reader measures .tsx, .jsx, .mts and a plain .ts over the fixture', async (t) => {
+  const runtime = createRuntime();
+  const root = fileURLToPath(new URL('../fixtures/lizard-scope', import.meta.url));
+  const files = [...walk(runtime, root).map((file) => file.path), 'notes.foo'];
+  const result = await analyzer.run({ root, files, languages: new Map(), inputs: {}, options: {}, runtime });
+  if (result.status === 'unavailable') {
+    t.skip('lizard is not installed on this machine');
+    return;
+  }
+  assert.equal(result.status, 'ok', JSON.stringify(result.warnings));
+  assert.equal(result.values['Comp.tsx'].complexity, 5, 'CogC of the component');
+  assert.equal(result.values['Comp.tsx'].logic_complexity, 5, 'CCN of the component');
+  assert.ok(result.values['Widget.jsx'].logic_complexity >= 2, 'a .jsx branch is measured');
+  assert.equal(result.values['util.mts'].logic_complexity, 1, '.mts is parsed, and its CCN is 1');
+  assert.ok(result.values['plain.ts'].logic_complexity >= 2);
+  assert.ok(!('notes.foo' in result.values), 'the unreadable extension is null');
+  assert.ok(result.warnings.some((warning) => /\.foo/.test(warning)), 'and it is named');
 });
