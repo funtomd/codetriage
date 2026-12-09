@@ -98,7 +98,7 @@ test('a configuration module adds an analyzer whose facts appear (5.2)', async (
   );
   const configPath = path.join(dir, 'config.json');
   writeFileSync(configPath, JSON.stringify({ analyzers: { 'own/custom': { module: './custom.mjs' } } }));
-  const result = await slice(dir, { config: configPath });
+  const result = await slice(dir, { config: configPath, analyzers: [lines] });
   const record = result.files.find((file) => file.path === 'src/a.ts');
   assert.equal(record.complexity, 7);
 });

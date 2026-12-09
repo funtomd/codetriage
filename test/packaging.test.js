@@ -35,3 +35,10 @@ test('the test suite is node --test with nothing to install', () => {
   assert.equal(Object.keys(manifest.dependencies ?? {}).length, 0);
   assert.equal(Object.keys(manifest.devDependencies ?? {}).length, 0);
 });
+
+test('the README documents the external dependency table', () => {
+  const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
+  for (const url of ['github.com/sverweij/dependency-cruiser', 'github.com/kucherenko/jscpd', 'github.com/terryyin/lizard', 'www.python.org']) {
+    assert.ok(readme.includes(url), `README links ${url}`);
+  }
+});

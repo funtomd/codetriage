@@ -11,8 +11,10 @@ import { CodetriageError, NoInputError, UsageError } from './errors.js';
 const USAGE = `codetriage — rank the files of a repository worth fixing first
 
 Usage:
-  codetriage slice [path] [--out <dir>] [--config <file>]
+  codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]
   codetriage mcp   [path] [--config <file>]
+  codetriage doctor            # which analyzers are present and how to install the rest
+  codetriage setup             # install the optional Python complexity tool (lizard)
   codetriage --help
   codetriage --version
 
@@ -36,10 +38,14 @@ export function parseArgs(argv) {
 
   const [command, ...rest] = argv;
   if (command === undefined) {
-    throw new UsageError('no subcommand given; expected slice or mcp');
+    throw new UsageError('no subcommand given; expected slice, mcp, doctor or setup');
   }
-  if (command !== 'slice' && command !== 'mcp') {
+  if (!['slice', 'mcp', 'doctor', 'setup'].includes(command)) {
     throw new UsageError(`unknown subcommand: ${command}`);
+  }
+  if (command === 'doctor' || command === 'setup') {
+    if (rest.length) throw new UsageError(`the ${command} command takes no arguments`);
+    return { command, path: '.' };
   }
 
   let target = null;

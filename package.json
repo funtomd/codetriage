@@ -18,7 +18,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "postinstall": "node src/postinstall.js"
   },
   "peerDependencies": {
     "dependency-cruiser": ">=18",

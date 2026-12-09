@@ -65,6 +65,20 @@ Two are **optional peer dependencies** the user installs:
 The pagination is exactly the graph: `own/cycles` and any graph consumer run after the producers
 `dependency-cruiser` and `own/python-imports`.
 
+## External dependencies
+
+| tool | provides | install | repository |
+|---|---|---|---|
+| dependency-cruiser | import graph, cycles | `npm i -D dependency-cruiser` | https://github.com/sverweij/dependency-cruiser |
+| jscpd | duplicated lines, clone pairs | `npm i -D jscpd` | https://github.com/kucherenko/jscpd |
+| lizard | cyclomatic and cognitive complexity | `pip install lizard` (Python 3.8+) | https://github.com/terryyin/lizard |
+| Python 3 | runs lizard and the Python import scan | https://www.python.org/downloads/ | https://www.python.org/ |
+
+Every one is optional: when a tool is absent its fields are `null` (never a failure) and a warning names it.
+`codetriage doctor` reports what is present and how to install the rest; `codetriage setup` installs lizard
+on request. CodeCharta and Sonar are deliberately not used — they need Java or a server; these four are a
+single binary (or a Python module) an agent can run with no daemon.
+
 ## Design rules
 
 - **Never re-analyse.** The external analyzers stay external (optional peers); the built-in ones are
