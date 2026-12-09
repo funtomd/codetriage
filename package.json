@@ -1,0 +1,44 @@
+{
+  "name": "codetriage",
+  "version": "0.0.0",
+  "description": "One command turns a repository into a ranked list of files worth fixing first, and serves the same data to an agent over MCP.",
+  "type": "module",
+  "bin": {
+    "codetriage": "bin/codetriage.js"
+  },
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "peerDependencies": {
+    "dependency-cruiser": ">=18",
+    "jscpd": ">=5"
+  },
+  "peerDependenciesMeta": {
+    "dependency-cruiser": {
+      "optional": true
+    },
+    "jscpd": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "code-health",
+    "metrics",
+    "mcp",
+    "dependency-graph",
+    "duplication",
+    "tech-debt"
+  ],
+  "license": "MIT"
+}
