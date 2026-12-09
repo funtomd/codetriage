@@ -1,9 +1,11 @@
 // own/lizard: the complexity adapter. It discovers a Python interpreter, hands every
 // candidate to `python -m lizard -Ecognitive --csv` as an explicit path, and fills the
-// four complexity fields. Absent interpreter or absent lizard is `unavailable` with
-// reason `lizard-missing`, fields null, exit 0 — the same rule as every adapter. A file
-// whose extension no lizard reader owns stays null with one warning: a measured 0 may
-// only mean "parsed, and genuinely zero".
+// four complexity fields — `complexity` cyclomatic, `logic_complexity` cognitive,
+// `max_cx_per_fn` the highest cyclomatic count of one function. Absent interpreter is
+// `unavailable` with reason `interpreter-missing`, an interpreter without the module is
+// `unavailable` with `binary-missing`, and a CSV without the cognitive column is
+// `failed` with `bad-output`: `null` means unknown, never 0. A file whose extension no
+// lizard reader owns stays null with one warning.
 
 import { SUPPORTED_LANGUAGES } from '../../core/files.js';
 import { findPython, hasLizard } from '../../tools.js';
