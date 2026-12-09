@@ -124,6 +124,9 @@ export async function runInstaller({ runtime, platform, env = {}, isTTY = false,
   for (const analyzer of analyzers) {
     write(`${analyzer.label}: ${analyzer.present ? 'present' : 'did not resolve — the install may be incomplete'}`);
   }
+  // Nothing here can install an npm analyzer, so with Python and lizard present there is
+  // no question to ask: say what is broken and leave it.
+  if (python && lizard) return 0;
 
   const needPython = python === null;
   const managerSet = managers ?? detectManagers(runtime, platform);
@@ -140,7 +143,9 @@ export async function runInstaller({ runtime, platform, env = {}, isTTY = false,
     return 0;
   }
   if (!autoYes) {
-    const yes = await ask('Install now? [Y/n] ');
+    // The default is the terminal; a caller that injects `ask` (tests) never reaches this.
+    const consent = ask ?? ((question) => askYesNo(question, stdout));
+    const yes = await consent('Install now? [Y/n] ');
     if (!yes) {
       write('declined — complexity metrics stay null; the rest of codetriage works');
       if (remember) rememberDecline(runtime);

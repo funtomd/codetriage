@@ -5,6 +5,7 @@
 // end: asked once, remembered, and silent when nothing is missing.
 
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
 import { selectPythonInstall, runInstaller, offerSetup, DISABLED_FIELDS } from '../src/installer.js';
@@ -88,6 +89,40 @@ test('Python present, lizard missing: installs only lizard', async () => {
   await runInstaller({ runtime, platform: 'win32', env: {}, isTTY: true, stdout, ask: async () => true, managers: { winget: true } });
   assert.ok(runtime.calls.some((call) => call.includes('pip')), 'installed lizard');
   assert.ok(!runtime.calls.some((call) => call.startsWith('winget ')), 'did not touch Python');
+});
+
+test('the offer asks the terminal when no consent reader is injected', () => {
+  // The first interactive run on a machine without lizard is exactly this path: no
+  // injected ask, a TTY, and the answer comes from stdin. It used to throw
+  // "ask is not a function" before any slicing happened.
+  const installerUrl = new URL('../src/installer.js', import.meta.url).href;
+  const script = `
+    import { runInstaller } from ${JSON.stringify(installerUrl)};
+    const runtime = {
+      sep: '\\\\',
+      join: (...parts) => parts.join('/'),
+      dirname: (target) => target.replace(/[\\\\/][^\\\\/]+$/, ''),
+      resolve: (target) => target,
+      exists: (target) => /depcruise|jscpd/.test(target),
+      stat: () => ({ size: 1 }),
+      cacheDir: () => '/cache',
+      mkdirp: () => {},
+      writeText: () => {},
+      execFile: (file, args = []) => {
+        if (file === 'where' || file === 'which') return { status: 0, stdout: 'C:/bin/' + args[0], stderr: '' };
+        if (args.includes('lizard') && args.includes('--version')) return { status: 1, stdout: '', stderr: 'missing' };
+        if (args[args.length - 1] === '--version') return String(file).includes('py') ? { status: 0, stdout: 'Python 3', stderr: '' } : { status: 1, stdout: '', stderr: '' };
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    };
+    await runInstaller({ runtime, platform: 'win32', env: {}, isTTY: true, stdout: process.stdout, managers: { winget: true } });
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], { input: 'n\n', encoding: 'utf8', timeout: 20000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /missing: lizard/);
+  assert.match(result.stdout, /Install now\? \[Y\/n\]/, 'the question reached the terminal');
+  assert.match(result.stdout, /declined/, 'and the answer was honoured');
+  assert.ok(!/TypeError|is not a function/.test(result.stderr), 'no crash on the default consent reader');
 });
 
 test('Linux apt is printed, never run with sudo', async () => {

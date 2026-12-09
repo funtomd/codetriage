@@ -1,10 +1,11 @@
-// own/lizard: the complexity adapter. It discovers a Python interpreter, runs
-// `python -m lizard -Ecognitive --csv` once per lizard language over the candidate
-// source, and fills the four complexity fields. Absent interpreter or absent lizard is
-// `unavailable` with reason `lizard-missing`, fields null, exit 0 — the same rule as
-// every adapter. A file whose extension no lizard reader owns stays null with one
-// warning: a measured 0 may only mean "parsed, and genuinely zero".
+// own/lizard: the complexity adapter. It discovers a Python interpreter, hands every
+// candidate to `python -m lizard -Ecognitive --csv` as an explicit path, and fills the
+// four complexity fields. Absent interpreter or absent lizard is `unavailable` with
+// reason `lizard-missing`, fields null, exit 0 — the same rule as every adapter. A file
+// whose extension no lizard reader owns stays null with one warning: a measured 0 may
+// only mean "parsed, and genuinely zero".
 
+import { SUPPORTED_LANGUAGES } from '../../core/files.js';
 import { findPython, hasLizard } from '../../tools.js';
 
 export const id = 'own/lizard';
@@ -25,36 +26,15 @@ function topSegment(file) {
   return slash === -1 ? '' : file.slice(0, slash);
 }
 
-// Which lizard language reads a file, by extension. This is not the core's language
-// map: lizard has one reader per language and the TypeScript reader does not read JSX,
-// so .tsx/.jsx need the tsx reader (`-l tsx`), while .mts/.cts belong to no reader's
-// extension map at all and are only parsed when named explicitly. Verified against
-// lizard 1.26.1: `-l tsx <dir>` finds .tsx and .jsx, `-l typescript <dir>` finds only
-// .ts, and `-l typescript x.mts x.cts` parses both.
-const LIZARD_LANGUAGE_BY_EXTENSION = Object.freeze({
-  '.ts': 'typescript',
-  '.mts': 'typescript',
-  '.cts': 'typescript',
-  '.tsx': 'tsx',
-  '.jsx': 'tsx',
-  '.js': 'javascript',
-  '.cjs': 'javascript',
-  '.mjs': 'javascript',
-  '.vue': 'vue',
-  '.py': 'python',
-});
-
-// The extensions each lizard reader discovers by itself while walking a directory.
-// Anything else has to travel as an explicit path argument.
-const DISCOVERED_BY_LANGUAGE = Object.freeze({
-  typescript: new Set(['.ts']),
-  tsx: new Set(['.tsx', '.jsx']),
-  javascript: new Set(['.js', '.cjs', '.mjs']),
-  vue: new Set(['.vue']),
-  python: new Set(['.py']),
-});
-
-const SUPPORTED_LANGUAGES = Object.freeze(['typescript', 'javascript', 'vue', 'python']);
+// lizard picks its reader from the file extension, so only these can be handed to it
+// as they are. `.tsx/.jsx` go to the tsx reader, `.vue` to the Vue reader, and the
+// TypeScript reader owns `.ts` alone — a `.mts`/`.cts` reaches no reader at all and is
+// silently analysed by the C-like fallback, which does not even recognise an arrow
+// function (`export const f = () => { if (x) … }` comes back as a function named `if`).
+// Those two are copied to a temporary `.ts` name so the TypeScript reader reads them,
+// and the report is mapped back.
+const READABLE_AS_IS = new Set(['.ts', '.tsx', '.jsx', '.js', '.cjs', '.mjs', '.vue', '.py']);
+const COPY_AS_TYPESCRIPT = new Set(['.mts', '.cts']);
 
 export function supports(language) {
   return SUPPORTED_LANGUAGES.includes(language);
@@ -107,18 +87,14 @@ function splitCsv(line) {
   return fields;
 }
 
-function topTargets(files) {
-  const targets = new Set();
-  for (const file of files) {
-    const slash = file.indexOf('/');
-    targets.add(slash === -1 ? file : file.slice(0, slash));
-  }
-  return [...targets];
-}
-
-// One command line has a limit (8191 characters on Windows), so a long list of explicit
-// paths is split into several lizard runs instead of failing to spawn.
-const ARGUMENT_BUDGET = 4000;
+// Every candidate travels as an explicit path, never as a directory: walking a directory
+// makes lizard's own discovery drop files it should measure (a byte-identical twin by
+// md5, anything matched by a `.gitignore` inside the walked directory), and a dropped
+// file would keep the pre-filled zero this adapter must never invent. Explicit paths are
+// also the only way a reader is picked per file rather than filtered by `-l`.
+// One command line has a limit (32767 characters on Windows), so a long list is split
+// into several lizard runs instead of failing to spawn.
+const ARGUMENT_BUDGET = 30000;
 
 function chunks(items) {
   const groups = [];
@@ -138,12 +114,12 @@ function chunks(items) {
 }
 
 // lizard CSV is headerless: NLOC,CCN,token,PARAM,length,location,file,function,longname,start,end,CogC
-function accumulate(csv, rootPosix, values) {
+function accumulate(csv, keyOf, values) {
   for (const line of String(csv ?? '').split(/\r?\n/)) {
     if (line.trim() === '') continue;
     const fields = splitCsv(line);
     if (fields.length < 12) continue;
-    const target = values[normalise(fields[6], rootPosix)];
+    const target = values[keyOf(fields[6])];
     if (!target) continue;
     const nloc = Number(fields[0]);
     const ccn = Number(fields[1]);
@@ -168,41 +144,52 @@ export async function run(context) {
     };
   }
 
-  // Group the candidates by the lizard language that can read them; a file no reader
-  // owns is not measured at all, which keeps its four fields null instead of a 0 that
-  // would read as "measured, no complexity".
-  const byLanguage = new Map();
-  const unmeasured = new Map();
-  for (const file of context.files) {
-    if (COMPLEXITY_EXCLUDED_DIRS.has(topSegment(file))) continue;
-    const extension = extensionOf(file);
-    const language = LIZARD_LANGUAGE_BY_EXTENSION[extension];
-    if (!language) {
-      unmeasured.set(extension || '(no extension)', (unmeasured.get(extension || '(no extension)') ?? 0) + 1);
-      continue;
-    }
-    if (!byLanguage.has(language)) byLanguage.set(language, []);
-    byLanguage.get(language).push(file);
-  }
-
   // Every candidate handed to lizard is measured: a file with no functions is a
-  // measured zero, never null.
+  // measured zero, never null. A file no reader owns is not measured at all, which keeps
+  // its four fields null instead of a 0 that would read as "measured, no complexity".
   const values = {};
-  for (const files of byLanguage.values()) {
-    for (const file of files) values[file] = { complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 };
-  }
+  const unmeasured = new Map();
+  const targets = [];
+  const alias = new Map(); // the path lizard will report -> our candidate path
+  const zero = () => ({ complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 });
+  const skip = (extension) => unmeasured.set(extension || '(no extension)', (unmeasured.get(extension || '(no extension)') ?? 0) + 1);
 
-  const rootPosix = toPosix(root).replace(/\/+$/, '');
-  for (const [language, files] of byLanguage) {
-    const discovered = files.filter((file) => DISCOVERED_BY_LANGUAGE[language].has(extensionOf(file)));
-    const explicit = files.filter((file) => !DISCOVERED_BY_LANGUAGE[language].has(extensionOf(file)));
-    // Directories for the extensions the reader discovers itself, explicit paths for the
-    // ones it does not (.mts/.cts), so nothing is silently skipped.
-    const targets = [...topTargets(discovered), ...explicit];
+  let tmp = null;
+  try {
+    let index = 0;
+    for (const file of context.files) {
+      if (COMPLEXITY_EXCLUDED_DIRS.has(topSegment(file))) continue;
+      const extension = extensionOf(file);
+      if (READABLE_AS_IS.has(extension)) {
+        values[file] = zero();
+        targets.push(file);
+        continue;
+      }
+      if (!COPY_AS_TYPESCRIPT.has(extension)) {
+        skip(extension);
+        continue;
+      }
+      // No reader owns this extension: give the TypeScript reader a `.ts` copy and map
+      // the report back, or leave the file unmeasured. Never a C-like number.
+      try {
+        if (!tmp) tmp = runtime.mkdtemp('codetriage-lizard-');
+        index += 1;
+        const copy = runtime.join(tmp, `f${index}.ts`);
+        runtime.writeText(copy, runtime.readText(runtime.join(root, file)));
+        alias.set(toPosix(copy), file);
+        values[file] = zero();
+        targets.push(copy);
+      } catch {
+        skip(extension);
+      }
+    }
+
+    const rootPosix = toPosix(root).replace(/\/+$/, '');
+    const keyOf = (reported) => alias.get(toPosix(reported)) ?? normalise(reported, rootPosix);
     for (const chunk of chunks(targets)) {
       const result = runtime.execFile(
         interpreter.file,
-        [...interpreter.prefix, '-m', 'lizard', '-Ecognitive', '--csv', '-l', language, ...chunk],
+        [...interpreter.prefix, '-m', 'lizard', '-Ecognitive', '--csv', ...chunk],
         { cwd: root },
       );
       if (result.status !== 0) {
@@ -211,7 +198,15 @@ export async function run(context) {
         }
         return { status: 'failed', reason: 'exit-nonzero', values: {}, warnings: [`${id}: lizard exited with status ${result.status}`] };
       }
-      accumulate(result.stdout, rootPosix, values);
+      accumulate(result.stdout, keyOf, values);
+    }
+  } finally {
+    if (tmp) {
+      try {
+        runtime.remove(tmp);
+      } catch {
+        // a temp directory that will not remove is not worth failing the run over
+      }
     }
   }
 

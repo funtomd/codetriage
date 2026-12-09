@@ -16,7 +16,7 @@
     "docs"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "test": "node --test",
@@ -24,8 +24,8 @@
   },
   "dependencies": {
     "@vue/compiler-sfc": "^3.5.47",
-    "dependency-cruiser": ">=18",
-    "jscpd": ">=5",
+    "dependency-cruiser": "^18.9.1",
+    "jscpd": "^5.4.3",
     "typescript": "^5.9.3"
   },
   "keywords": [

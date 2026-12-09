@@ -37,7 +37,7 @@ test('it owns the four complexity fields for TypeScript, JavaScript, Vue and Pyt
 });
 
 test('file sums, max and long-method count come from the lizard rows', async () => {
-  const runtime = makeRuntime({ python: { py: 0 }, lizard: true, lizardRuns: { typescript: { status: 0, stdout: CSV } } });
+  const runtime = makeRuntime({ python: { py: 0 }, lizard: true, lizardRuns: { all: { status: 0, stdout: CSV } } });
   const result = await analyzer.run(context(runtime));
   assert.equal(result.status, 'ok');
   // a.ts: CogC 2+1=3, CCN 2+1=3, max 2, NLOC 37>10 and 6 not -> one long method
@@ -64,7 +64,7 @@ test('Python present but lizard missing is unavailable and lizard is not run', a
 
 test('migrations are out of the complexity scope (measured null, not zero)', async () => {
   const CSV = '50,4,200,1,50,"run@1-50@migrations/x.ts","migrations/x.ts","run","run( )",1,50,9';
-  const runtime = makeRuntime({ python: { py: 0 }, lizard: true, lizardRuns: { typescript: { status: 0, stdout: CSV } } });
+  const runtime = makeRuntime({ python: { py: 0 }, lizard: true, lizardRuns: { all: { status: 0, stdout: CSV } } });
   const ctx = {
     root: '.',
     files: ['src/a.ts', 'migrations/x.ts'],
@@ -79,13 +79,13 @@ test('migrations are out of the complexity scope (measured null, not zero)', asy
   assert.ok('src/a.ts' in result.values);
 });
 
-test('JavaScript (.cjs) and Vue files are measured, each under its own lizard language', async () => {
+test('JavaScript (.cjs) and Vue files are measured through their own readers', async () => {
   const JS = '4,2,20,1,4,"run@1-4@src/tool.cjs","src/tool.cjs","run","run( )",1,4,2';
   const VUE = '12,3,60,0,12,"setup@1-12@src/Card.vue","src/Card.vue","setup","setup( )",1,12,5';
   const runtime = makeRuntime({
     python: { py: 0 },
     lizard: true,
-    lizardRuns: { javascript: { status: 0, stdout: JS }, vue: { status: 0, stdout: VUE } },
+    lizardRuns: { all: { status: 0, stdout: `${JS}\n${VUE}` } },
   });
   const ctx = {
     root: '.',
@@ -99,31 +99,55 @@ test('JavaScript (.cjs) and Vue files are measured, each under its own lizard la
   assert.equal(result.status, 'ok');
   assert.deepEqual(result.values['src/tool.cjs'], { complexity: 2, logic_complexity: 2, max_cx_per_fn: 2, long_method: 0 });
   assert.deepEqual(result.values['src/Card.vue'], { complexity: 5, logic_complexity: 3, max_cx_per_fn: 5, long_method: 1 });
-  assert.ok(runtime.calls.some((call) => call.includes('-l javascript')), 'javascript requested from lizard');
-  assert.ok(runtime.calls.some((call) => call.includes('-l vue')), 'vue requested from lizard');
+  const run = runtime.calls.find((call) => call.includes('-Ecognitive'));
+  assert.ok(run.includes('src/tool.cjs') && run.includes('src/Card.vue'), 'both files are passed to lizard');
 });
 
-// A numeric 0 may only mean "parsed, genuinely zero": lizard's readers own different
-// extensions, and a file no reader owns must come back null with a warning.
-test('.tsx and .jsx are asked of the tsx reader, .mts/.cts travel as explicit paths', async () => {
+// A numeric 0 may only mean "parsed, genuinely zero". lizard picks its reader by
+// extension, so .tsx/.jsx must reach it as they are (the tsx reader owns them) and
+// .mts/.cts must reach it as a `.ts` copy — the C-like fallback does not even recognise
+// an arrow function. Everything travels as an explicit path: a directory walk would let
+// lizard's own discovery drop a byte-identical twin or a .gitignored file, and the
+// pre-filled zero would stay behind as a lie.
+test('every file travels as an explicit path, never a directory', async () => {
   const runtime = makeRuntime({ python: { py: 0 }, lizard: true });
   const ctx = {
     root: '.',
-    files: ['src/Comp.tsx', 'src/Widget.jsx', 'src/util.mts', 'src/util.cts', 'src/plain.ts'],
+    files: ['src/Comp.tsx', 'src/Widget.jsx', 'src/plain.ts', 'src/App.vue', 'src/tool.cjs'],
     languages: new Map(),
     inputs: {},
     options: {},
     runtime,
   };
   await analyzer.run(ctx);
-  const tsx = runtime.calls.find((call) => call.includes('-l tsx'));
-  const ts = runtime.calls.find((call) => call.includes('-l typescript'));
-  assert.ok(tsx, 'the tsx reader was run');
-  assert.match(tsx, /-l tsx src$/, 'the tsx reader gets the directory');
-  assert.ok(ts, 'the typescript reader was run');
-  assert.match(ts, /src\/util\.mts/, 'mts is named explicitly (no reader discovers it)');
-  assert.match(ts, /src\/util\.cts/, 'cts is named explicitly too');
-  assert.ok(!runtime.calls.some((call) => call.includes('-l typescript') && /src\/Comp\.tsx|src\/Widget\.jsx/.test(call)), 'jsx never goes to the typescript reader');
+  const runs = runtime.calls.filter((call) => call.includes('-Ecognitive'));
+  assert.equal(runs.length, 1, `one invocation: ${runs.join(' | ')}`);
+  assert.ok(!runs[0].includes('-l '), 'no -l: the reader comes from the extension');
+  for (const file of ctx.files) assert.ok(runs[0].includes(file), `${file} is passed explicitly`);
+  assert.ok(!/ src(\s|$)/.test(runs[0]), 'no bare directory argument');
+});
+
+test('a .mts with an arrow function is measured by the TypeScript reader, not the C fallback', async () => {
+  const written = [];
+  const runtime = makeRuntime({
+    python: { py: 0 },
+    lizard: true,
+    readText: () => 'export const handler = (x: number) => { if (x) { return 1; } return 0; };',
+    writeText: (target) => written.push(target),
+    lizardRun: (args) => {
+      const file = args[args.length - 1];
+      // The TypeScript reader names the arrow; the C fallback would report `if`.
+      return { status: 0, stdout: `2,2,20,1,2,"handler@1-1@${file}","${file}","handler","handler ( x )",1,1,1` };
+    },
+  });
+  const result = await analyzer.run({ root: '.', files: ['src/arrow.mts'], languages: new Map(), inputs: {}, options: {}, runtime });
+  assert.equal(result.status, 'ok');
+  assert.deepEqual(result.values['src/arrow.mts'], { complexity: 1, logic_complexity: 2, max_cx_per_fn: 1, long_method: 0 });
+  assert.equal(written.length, 1, 'the file was copied');
+  assert.match(String(written[0]).replace(/\\/g, '/'), /\.ts$/, 'the copy carries a .ts name');
+  const run = runtime.calls.find((call) => call.includes('-Ecognitive'));
+  assert.ok(run.includes(written[0].replace(/\\/g, '/')) || run.includes(written[0]), 'lizard was handed the copy');
+  assert.ok(!run.includes('src/arrow.mts'), 'and never the extension no reader owns');
 });
 
 test('a file no lizard reader owns is null with one warning, never a zero', async () => {
@@ -147,7 +171,7 @@ test('a file no lizard reader owns is null with one warning, never a zero', asyn
   assert.match(result.warnings[0], /never zero/);
 });
 
-test('the real reader measures .tsx, .jsx, .mts and a plain .ts over the fixture', async (t) => {
+test('the real reader measures .tsx, .jsx, .mts (arrow included) and a plain .ts over the fixture', async (t) => {
   const runtime = createRuntime();
   const root = fileURLToPath(new URL('../fixtures/lizard-scope', import.meta.url));
   const files = [...walk(runtime, root).map((file) => file.path), 'notes.foo'];
@@ -161,6 +185,8 @@ test('the real reader measures .tsx, .jsx, .mts and a plain .ts over the fixture
   assert.equal(result.values['Comp.tsx'].logic_complexity, 5, 'CCN of the component');
   assert.ok(result.values['Widget.jsx'].logic_complexity >= 2, 'a .jsx branch is measured');
   assert.equal(result.values['util.mts'].logic_complexity, 1, '.mts is parsed, and its CCN is 1');
+  assert.equal(result.values['arrow.mts'].logic_complexity, 2, 'the arrow is read by the TypeScript reader');
+  assert.equal(result.values['arrow.mts'].max_cx_per_fn, 1);
   assert.ok(result.values['plain.ts'].logic_complexity >= 2);
   assert.ok(!('notes.foo' in result.values), 'the unreadable extension is null');
   assert.ok(result.warnings.some((warning) => /\.foo/.test(warning)), 'and it is named');

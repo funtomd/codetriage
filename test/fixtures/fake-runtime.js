@@ -60,9 +60,13 @@ export function makeRuntime(options = {}) {
         return { status: lizardState ? 0 : 1, stdout: lizardState ? 'lizard 1' : '', stderr: lizardState ? '' : 'No module named lizard' };
       }
       if (args.includes('-Ecognitive')) {
+        if (typeof options.lizardRun === 'function') {
+          const custom = options.lizardRun(args);
+          if (custom) return { status: custom.status ?? 0, stdout: custom.stdout ?? '', stderr: custom.stderr ?? '' };
+        }
         const languageIndex = args.indexOf('-l');
         const language = languageIndex === -1 ? null : args[languageIndex + 1];
-        const run = lizardRuns[language] ?? { status: 0, stdout: '', stderr: '' };
+        const run = (language === null ? lizardRuns.all : lizardRuns[language]) ?? { status: 0, stdout: '', stderr: '' };
         return { status: run.status ?? 0, stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
       }
       return { status: 0, stdout: '', stderr: '' };

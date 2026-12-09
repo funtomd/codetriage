@@ -116,7 +116,8 @@ export async function run(context) {
     .map((name) => runtime.join(root, name))
     .find((candidate) => runtime.exists(candidate));
   const hasTsConfig = Boolean(tsconfig);
-  const hasTypeScript = context.files.some((file) => file.endsWith('.ts') || file.endsWith('.tsx'));
+  // .mts/.cts are TypeScript too: an .mts-only tree must not skip the transpiler guard.
+  const hasTypeScript = context.files.some((file) => /\.(ts|tsx|mts|cts)$/.test(file));
 
   // Cruise only the candidate source: depcruise does not recurse a bare directory
   // argument with --no-config (it returns zero modules), so pass one glob per

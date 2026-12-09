@@ -7,11 +7,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { homedir } from 'node:os';
+import path from 'node:path';
 
 import { createRuntime } from '../src/core/runtime.js';
 
-const RUNTIME_MODULE = fileURLToPath(new URL('../src/core/runtime.js', import.meta.url));
+const RUNTIME_URL = new URL('../src/core/runtime.js', import.meta.url).href;
 
 // Run a script in a child node process whose own stderr we capture, so an echoed
 // grandchild message is visible as the outer process's stderr.
@@ -21,7 +22,7 @@ function runChild(script) {
 
 test('a failing child keeps its stderr in the result and writes nothing to ours', () => {
   const script = `
-    import { createRuntime } from ${JSON.stringify(new URL(`file://${RUNTIME_MODULE.replace(/\\/g, '/')}`).href)};
+    import { createRuntime } from ${JSON.stringify(RUNTIME_URL)};
     const runtime = createRuntime();
     const result = runtime.execFile(process.execPath, ['-e', 'process.stderr.write("NOISE"); process.exit(3)']);
     process.stdout.write(JSON.stringify(result));
@@ -35,7 +36,7 @@ test('a failing child keeps its stderr in the result and writes nothing to ours'
 
 test('a child that does not exist is a status, not a throw and not a message', () => {
   const script = `
-    import { createRuntime } from ${JSON.stringify(new URL(`file://${RUNTIME_MODULE.replace(/\\/g, '/')}`).href)};
+    import { createRuntime } from ${JSON.stringify(RUNTIME_URL)};
     const runtime = createRuntime();
     const result = runtime.execFile('codetriage-no-such-binary', ['--version']);
     process.stdout.write(JSON.stringify({ status: result.status, stderr: result.stderr }));
@@ -44,4 +45,11 @@ test('a child that does not exist is a status, not a throw and not a message', (
   const result = JSON.parse(outer.stdout);
   assert.notEqual(result.status, 0);
   assert.equal(outer.stderr, '', 'no echoed error on our stderr');
+});
+
+test('the cache directory is a per-user directory, not a temp one', () => {
+  const runtime = createRuntime({});
+  const dir = runtime.cacheDir();
+  assert.equal(path.dirname(dir), process.env.LOCALAPPDATA || process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache'));
+  assert.equal(path.basename(dir), 'codetriage');
 });
