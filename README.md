@@ -68,6 +68,15 @@ What stays optional is Python 3 with lizard: only the four complexity fields dep
 extension no lizard reader owns (`.tsx`/`.jsx` need the tsx reader, `.mts`/`.cts` are named explicitly) comes
 back `null` with one warning — never a `0` that would read as "measured, no complexity".
 
+The four complexity fields `own/lizard` fills, per file:
+
+- `complexity` — **cognitive** complexity: the sum of CogC over the file's functions;
+- `logic_complexity` — **cyclomatic** complexity: the sum of CCN over the file's functions;
+- `max_cx_per_fn` — the highest **cognitive** complexity of any single function in the file (a cognitive maximum, not a branch count);
+- `long_method` — how many functions are longer than 10 NLOC.
+
+`null` in any of them means "not measured"; `0` always means "measured, and genuinely zero".
+
 The pagination is exactly the graph: `own/cycles` and any graph consumer run after the producers
 `dependency-cruiser` and `own/python-imports`.
 
