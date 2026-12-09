@@ -87,6 +87,13 @@ nothing. `codetriage setup` reruns this by hand after `--ignore-scripts` or a de
 is read-only. `CODETRIAGE_SKIP_SETUP=1` skips it; `CODETRIAGE_YES=1` answers yes without asking. When a tool
 stays absent its fields are `null` (never a failure) and a warning names it.
 
+`postinstall` is only an opportunistic hook. npm 11.19 and later do not run install scripts unless they are
+approved (`npm install-scripts approve codetriage`), so the same offer is made on the **first `slice` or `mcp`
+run** instead: silently when everything is present, and with the same block, question and per-platform install
+when something is missing. A decline is remembered under the cache directory (`codetriage/setup-declined`), so
+the question is asked once; delete that file or run `codetriage setup` to be asked again. Nothing depends on
+`postinstall` having run.
+
 CodeCharta and Sonar are deliberately not used — they need Java or a server; these stay a single binary (or a
 Python module) an agent can run with no daemon.
 

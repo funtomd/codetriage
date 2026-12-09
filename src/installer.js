@@ -1,12 +1,13 @@
-// The interactive installer shared by the postinstall script and `codetriage setup`.
-// It reports the two npm analyzers, then — for Python and lizard — shows what is
-// missing and what will run, asks only on a TTY outside CI, and installs on consent:
-// Python via the platform package manager (or prints the python.org URL), then lizard
-// via pip --user. It never runs sudo, never blocks a build, and always exits 0.
+// The interactive installer shared by `codetriage setup`, the postinstall hook and the
+// offer on a first real run. It reports the two npm analyzers, then — for Python and
+// lizard — shows what is missing and what will run, asks only on a TTY outside CI, and
+// installs on consent: Python via the platform package manager (or prints the
+// python.org URL), then lizard via pip --user. It never runs sudo, never blocks a
+// build, and always exits 0.
 
 import { fileURLToPath } from 'node:url';
 
-import { findPython, hasLizard } from './tools.js';
+import { findInNodeModules, findPython, hasLizard } from './tools.js';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
@@ -26,19 +27,19 @@ export function pipCommand(interpreter) {
   return [...py, '-m', 'pip', 'install', '--user', '--disable-pip-version-check', 'lizard'].join(' ');
 }
 
-// Whether one npm analyzer resolved. The analyzers are our own dependencies, so our
-// package's .bin is the first place to look (the operand may be a scanned repository
-// that has nothing installed), then the root's own .bin, then the executable path.
+// Whether one npm analyzer resolved. The analyzers are our own dependencies, which npm
+// hoists above our package, so the lookup walks every ancestor node_modules of both our
+// package and the operand (a scanned repository that may hold nothing); the executable
+// path is the last resort.
 export function analyzerResolves(runtime, root, bin) {
   const windows = runtime.sep === '\\';
   const name = windows ? `${bin}.cmd` : bin;
-  for (const base of [PACKAGE_ROOT, root]) {
-    const local = runtime.join(base, 'node_modules', '.bin', name);
-    if (!runtime.exists(local)) continue;
+  const local = findInNodeModules(runtime, [PACKAGE_ROOT, root], ['.bin', name]);
+  if (local) {
     try {
       if (runtime.execFile(local, ['--version']).status === 0) return true;
     } catch {
-      // fall through to the next place
+      // fall through to the executable path
     }
   }
   try {
@@ -104,18 +105,24 @@ export async function askYesNo(question, stdout) {
 
 // Run the installer. Prints as it goes to `stdout`; `ask` resolves the consent (the
 // caller supplies a readline-backed one on a TTY, a fake in tests). Returns 0 always.
-export async function runInstaller({ runtime, platform, env = {}, isTTY = false, stdout, ask, root = '.', managers } = {}) {
+// `quiet` drops the "present" lines for a run whose user asked nothing (the offer on a
+// first slice); `remember` records a decline so the question is asked once.
+export async function runInstaller({ runtime, platform, env = {}, isTTY = false, stdout, ask, root = '.', managers, quiet = false, remember = false } = {}) {
   const write = (line) => stdout.write(`codetriage: ${line}\n`);
+  const sayPresent = quiet ? () => {} : write;
 
-  for (const { label, bin } of NPM_ANALYZERS) {
-    write(analyzerResolves(runtime, root, bin) ? `${label}: present` : `${label}: did not resolve — the install may be incomplete`);
-  }
-
+  const analyzers = NPM_ANALYZERS.map(({ label, bin }) => ({ label, present: analyzerResolves(runtime, root, bin) }));
   const python = findPython(runtime, root);
   const lizard = hasLizard(runtime, python, root);
-  if (python && lizard) {
-    write('lizard: present');
+
+  if (python && lizard && analyzers.every((analyzer) => analyzer.present)) {
+    for (const analyzer of analyzers) sayPresent(`${analyzer.label}: present`);
+    sayPresent('lizard: present');
     return 0;
+  }
+
+  for (const analyzer of analyzers) {
+    write(`${analyzer.label}: ${analyzer.present ? 'present' : 'did not resolve — the install may be incomplete'}`);
   }
 
   const needPython = python === null;
@@ -136,6 +143,7 @@ export async function runInstaller({ runtime, platform, env = {}, isTTY = false,
     const yes = await ask('Install now? [Y/n] ');
     if (!yes) {
       write('declined — complexity metrics stay null; the rest of codetriage works');
+      if (remember) rememberDecline(runtime);
       return 0;
     }
   }
@@ -174,4 +182,41 @@ export async function runInstaller({ runtime, platform, env = {}, isTTY = false,
 
   write('done: Python and lizard are ready — complexity metrics are enabled');
   return 0;
+}
+
+// The marker that remembers a decline, so the question is asked once. It lives in the
+// user's cache directory; `codetriage setup` ignores it because it was asked for.
+function declineMarker(runtime) {
+  return runtime.join(runtime.cacheDir(), 'setup-declined');
+}
+
+function rememberDecline(runtime) {
+  try {
+    runtime.mkdirp(runtime.cacheDir());
+    runtime.writeText(declineMarker(runtime), new Date().toISOString());
+  } catch {
+    // an unwritable cache costs one repeated question, not a failed run
+  }
+}
+
+// Cheap presence: no process is spawned for a check that runs on every slice.
+function analyzerPresent(runtime, root, bin) {
+  const name = runtime.sep === '\\' ? `${bin}.cmd` : bin;
+  return findInNodeModules(runtime, [PACKAGE_ROOT, root], ['.bin', name]) !== null;
+}
+
+// The offer to install Python and lizard, made on the first real run (slice, mcp)
+// because current npm does not run install scripts: `postinstall` is only an
+// opportunistic hook, and `codetriage setup` the explicit rerun. Silent when nothing
+// is missing; a decline is remembered; CI and a non-TTY print the summary and never
+// prompt or install.
+export async function offerSetup({ runtime, platform = process.platform, env = process.env, isTTY = false, stdout, ask, root = '.', managers } = {}) {
+  if (env.CODETRIAGE_SKIP_SETUP === '1') return 0;
+  if (env.CODETRIAGE_YES !== '1' && runtime.exists(declineMarker(runtime))) return 0;
+
+  const python = findPython(runtime, root);
+  const complete = python && hasLizard(runtime, python, root) && NPM_ANALYZERS.every(({ bin }) => analyzerPresent(runtime, root, bin));
+  if (complete) return 0;
+
+  return runInstaller({ runtime, platform, env, isTTY, stdout, ask, root, managers, quiet: true, remember: true });
 }

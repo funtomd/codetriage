@@ -10,6 +10,8 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { findInNodeModules, nodeModulesPaths } from '../../tools.js';
+
 export const id = 'dependency-cruiser';
 export const provides = [];
 export const requires = [];
@@ -18,8 +20,9 @@ export function supports(language) {
   return language === 'typescript' || language === 'javascript' || language === 'vue';
 }
 
-// This package's own root: the analyzers are dependencies, so their binaries and
-// the transpilers they need live beside our source, not in the target repository.
+// This package's own directory. It is a starting point for the upward walk only:
+// npm hoists our dependencies into a node_modules above it, so nothing may assume
+// `<package>/node_modules` exists.
 const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 function toPosix(value) {
@@ -48,21 +51,38 @@ function resolveBinaryPath(runtime, binary, windows) {
 }
 
 // depcruise parses TypeScript only when `typescript` is resolvable from where it is
-// installed. Look beside our own install, then beside the binary, then in the
-// target, then via a node resolve.
-function typescriptAvailable(runtime, root, binary, windows) {
-  const places = [
-    runtime.join(PACKAGE_ROOT, 'node_modules', 'typescript', 'package.json'),
-    runtime.join(root, 'node_modules', 'typescript', 'package.json'),
-  ];
+// installed, and .vue only when `@vue/compiler-sfc` is. Both are looked for along the
+// same upward chain npm hoists them into: from depcruise's own directory (exactly
+// where node would resolve from), then from our package, then from the target.
+function transpilerPlaces(runtime, root, binary, windows, segments) {
+  const starts = [];
   const full = resolveBinaryPath(runtime, binary, windows);
-  if (full) {
-    const nodeModules = runtime.dirname(runtime.dirname(full));
-    places.push(runtime.join(nodeModules, 'typescript', 'package.json'));
+  if (full) starts.push(runtime.dirname(runtime.dirname(full)));
+  starts.push(PACKAGE_ROOT, root);
+  const seen = new Set();
+  const places = [];
+  for (const start of starts) {
+    for (const place of nodeModulesPaths(runtime, start, segments)) {
+      if (seen.has(place)) continue;
+      seen.add(place);
+      places.push(place);
+    }
   }
+  return places;
+}
+
+function typescriptAvailable(runtime, root, binary, windows) {
+  const places = transpilerPlaces(runtime, root, binary, windows, ['typescript', 'package.json']);
   if (places.some((place) => runtime.exists(place))) return true;
-  const probe = runtime.execFile('node', ['-e', "try{require.resolve('typescript')}catch(e){process.exit(3)}"], { cwd: root });
+  // Last resort for an exotic layout (a linked or pnpm-nested install): let node
+  // resolve it — from our own package, never from the scanned repository.
+  const probe = runtime.execFile('node', ['-e', "try{require.resolve('typescript')}catch(e){process.exit(3)}"], { cwd: PACKAGE_ROOT });
   return probe.status === 0;
+}
+
+function vueCompilerAvailable(runtime, root, binary, windows) {
+  const places = transpilerPlaces(runtime, root, binary, windows, ['@vue', 'compiler-sfc', 'package.json']);
+  return places.some((place) => runtime.exists(place));
 }
 
 function edgesOf(modules, candidates, rootPosix) {
@@ -89,9 +109,8 @@ export async function run(context) {
   const { runtime, root } = context;
   const windows = runtime.sep === '\\';
   const binName = windows ? 'depcruise.cmd' : 'depcruise';
-  const ownBin = runtime.join(PACKAGE_ROOT, 'node_modules', '.bin', binName);
-  const localBin = runtime.join(root, 'node_modules', '.bin', binName);
-  const binary = runtime.exists(ownBin) ? ownBin : runtime.exists(localBin) ? localBin : binName;
+  const starts = [PACKAGE_ROOT, root];
+  const binary = findInNodeModules(runtime, starts, ['.bin', binName]) ?? binName;
 
   const tsconfig = ['tsconfig.json', 'jsconfig.json']
     .map((name) => runtime.join(root, name))
@@ -128,6 +147,11 @@ export async function run(context) {
       warnings: [`${id}: the TypeScript transpiler is not resolvable; the graph would be empty`],
     };
   }
+
+  // A missing Vue compiler is not fatal, but it silently costs every .vue edge, so it
+  // is named rather than left to look like "no cycles in Vue".
+  const hasVue = context.files.some((file) => file.endsWith('.vue'));
+  const vueMissing = hasVue && !vueCompilerAvailable(runtime, root, binary, windows);
 
   const tmp = runtime.mkdtemp('codetriage-depcruise-');
   const reportPath = runtime.join(tmp, 'report.json');
@@ -170,9 +194,13 @@ export async function run(context) {
     const rootPosix = toPosix(root).replace(/\/+$/, '');
     // The breakdown separates a real hole (a relative import that did not resolve)
     // from a target whose own dependencies are not installed.
-    const warnings = unresolved > 0
-      ? [`${id}: ${unresolved} import edges did not resolve (${relative} relative, ${unresolved - relative} to packages not installed in the target)`]
-      : [];
+    const warnings = [];
+    if (unresolved > 0) {
+      warnings.push(`${id}: ${unresolved} import edges did not resolve (${relative} relative, ${unresolved - relative} to packages not installed in the target)`);
+    }
+    if (vueMissing) {
+      warnings.push(`${id}: @vue/compiler-sfc is not resolvable; .vue files have no dependencies and no Vue cycle can be seen`);
+    }
     return { status: 'ok', reason: null, edges: edgesOf(modules, candidates, rootPosix), warnings };
   } finally {
     try {

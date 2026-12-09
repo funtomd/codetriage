@@ -8,6 +8,8 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { findInNodeModules } from '../../tools.js';
+
 export const id = 'jscpd';
 export const provides = ['dup_lines'];
 
@@ -57,9 +59,7 @@ export async function run(context) {
   const { runtime, root } = context;
   const windows = runtime.sep === '\\';
   const binName = windows ? 'jscpd.cmd' : 'jscpd';
-  const ownBin = runtime.join(PACKAGE_ROOT, 'node_modules', '.bin', binName);
-  const localBin = runtime.join(root, 'node_modules', '.bin', binName);
-  const binary = runtime.exists(ownBin) ? ownBin : runtime.exists(localBin) ? localBin : binName;
+  const binary = findInNodeModules(runtime, [PACKAGE_ROOT, root], ['.bin', binName]) ?? binName;
 
   const tmp = runtime.mkdtemp('codetriage-jscpd-');
   const reportPath = runtime.join(tmp, 'jscpd-report.json');

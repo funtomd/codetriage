@@ -1,12 +1,13 @@
 // The interactive installer: the platform-command selector, and the prompt paths
 // (yes / no), the CI + non-TTY short-circuit, CODETRIAGE_YES, and the no-sudo Linux
 // path. Every external command goes through the fake runtime; no network, no package
-// manager is ever really run.
+// manager is ever really run. The offer on a first run (slice, mcp) is covered at the
+// end: asked once, remembered, and silent when nothing is missing.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { selectPythonInstall, runInstaller, DISABLED_FIELDS } from '../src/installer.js';
+import { selectPythonInstall, runInstaller, offerSetup, DISABLED_FIELDS } from '../src/installer.js';
 import { makeRuntime } from './fixtures/fake-runtime.js';
 
 function sink() {
@@ -96,4 +97,79 @@ test('Linux apt is printed, never run with sudo', async () => {
   assert.ok(!runtime.calls.some((call) => /apt/.test(call)), 'never ran apt');
   assert.match(stdout.text, /run it yourself/);
   assert.match(stdout.text, /never runs sudo/);
+});
+
+// --- the offer on a first run (B5) -------------------------------------------------
+
+// Python present, lizard missing, both analyzers hoisted, all through the fake runtime.
+function offerRuntime({ python = { py: 0 }, lizard = false, withAnalyzers = true } = {}) {
+  const written = new Set();
+  const runtime = makeRuntime({
+    python,
+    lizard,
+    exists: (target) => (withAnalyzers && /\.bin[\\/](depcruise|jscpd)\.cmd$/.test(target)) || written.has(target),
+    writeText: (target) => written.add(target),
+  });
+  return { runtime, written };
+}
+
+test('the first TTY run with lizard missing prints the block and asks once', async () => {
+  const { runtime, written } = offerRuntime();
+  let asked = 0;
+  const stdout = sink();
+  const code = await offerSetup({ runtime, platform: 'win32', env: {}, isTTY: true, stdout, ask: async () => { asked += 1; return false; }, managers: { winget: true } });
+  assert.equal(code, 0);
+  assert.equal(asked, 1, 'asked once');
+  assert.match(stdout.text, /missing: lizard/);
+  assert.ok(DISABLED_FIELDS.every((field) => stdout.text.includes(field)), 'names the disabled fields');
+  assert.match(stdout.text, /about to run: .*pip install/);
+  assert.match(stdout.text, /declined/);
+  assert.ok([...written].some((target) => /setup-declined$/.test(target)), 'the decline is remembered');
+  assert.ok(!runtime.calls.some((call) => call.includes('pip')), 'nothing was installed');
+});
+
+test('the second run does not ask again after a decline', async () => {
+  const { runtime } = offerRuntime();
+  await offerSetup({ runtime, platform: 'win32', env: {}, isTTY: true, stdout: sink(), ask: async () => false, managers: { winget: true } });
+  let asked = 0;
+  const second = sink();
+  const code = await offerSetup({ runtime, platform: 'win32', env: {}, isTTY: true, stdout: second, ask: async () => { asked += 1; return true; }, managers: { winget: true } });
+  assert.equal(code, 0);
+  assert.equal(asked, 0, 'never asked twice');
+  assert.equal(second.text, '', 'and nothing is printed');
+});
+
+test('the offer never prompts or installs in CI or without a TTY', async () => {
+  for (const isTTY of [true, false]) {
+    const { runtime } = offerRuntime();
+    let asked = 0;
+    const stdout = sink();
+    const env = isTTY ? { CI: 'true' } : {};
+    await offerSetup({ runtime, platform: 'win32', env, isTTY, stdout, ask: async () => { asked += 1; return true; }, managers: { winget: true } });
+    assert.equal(asked, 0, 'never prompted');
+    assert.ok(!runtime.calls.some((call) => call.includes('pip')), 'never installed');
+    assert.match(stdout.text, /not installing \(CI \/ non-interactive\)/);
+  }
+});
+
+test('the offer is silent on a machine where everything resolved', async () => {
+  const { runtime } = offerRuntime({ lizard: true });
+  let asked = 0;
+  const stdout = sink();
+  const code = await offerSetup({ runtime, platform: 'win32', env: {}, isTTY: true, stdout, ask: async () => { asked += 1; return true; }, managers: { winget: true } });
+  assert.equal(code, 0);
+  assert.equal(asked, 0);
+  assert.equal(stdout.text, '', 'a healthy run says nothing');
+});
+
+test('the offer respects the skip and yes switches', async () => {
+  const skippedRuntime = offerRuntime();
+  const skipped = sink();
+  await offerSetup({ runtime: skippedRuntime.runtime, platform: 'win32', env: { CODETRIAGE_SKIP_SETUP: '1' }, isTTY: true, stdout: skipped, ask: async () => true, managers: { winget: true } });
+  assert.equal(skipped.text, '');
+
+  const yes = offerRuntime();
+  const stdout = sink();
+  await offerSetup({ runtime: yes.runtime, platform: 'win32', env: { CODETRIAGE_YES: '1' }, isTTY: true, stdout, ask: async () => false, managers: { winget: true } });
+  assert.ok(yes.runtime.calls.some((call) => call.includes('pip')), 'CODETRIAGE_YES installs');
 });

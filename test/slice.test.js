@@ -53,7 +53,7 @@ test('the library output equals metrics.ndjson the command writes, and the targe
     const before = readdirSync(dir, { recursive: true }).sort();
     const stderr = { write() {} };
     const stdout = { write() {} };
-    const code = await sliceCommand({ path: dir, out, config: path.join(dir, 'codetriage.config.json'), stdout, stderr, allowDegraded: true });
+    const code = await sliceCommand({ path: dir, out, config: path.join(dir, 'codetriage.config.json'), stdout, stderr, allowDegraded: true, env: { CODETRIAGE_SKIP_SETUP: '1' } });
 
     assert.equal(code, 0);
     assert.ok(existsSync(path.join(out, 'metrics.ndjson')));
@@ -156,11 +156,36 @@ test('the slice command exits non-zero on a degraded graph unless --allow-degrad
   };
   try {
     const analyzers = [lines, unavailable, cycles];
-    const strict = await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers, stderr: { write() {} } });
+    const strict = await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers, stderr: { write() {} }, env: { CODETRIAGE_SKIP_SETUP: '1' } });
     assert.equal(strict, 1, 'a degraded graph fails the run');
-    const relaxed = await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers, allowDegraded: true, stderr: { write() {} } });
+    const relaxed = await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers, allowDegraded: true, stderr: { write() {} }, env: { CODETRIAGE_SKIP_SETUP: '1' } });
     assert.equal(relaxed, 0, '--allow-degraded accepts it');
     assert.ok(existsSync(path.join(out, 'metrics.ndjson')), 'artifacts are still written');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the slice command makes the install offer before it assembles (B5)', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
+  const contexts = [];
+  try {
+    const code = await sliceCommand({
+      path: dir,
+      out,
+      config: path.join(dir, 'none.json'),
+      analyzers: [lines],
+      stderr: { write() {} },
+      startInstall: async (context) => { contexts.push(context); return 0; },
+      isTTY: true,
+      platform: 'win32',
+      env: {},
+    });
+    assert.equal(code, 0);
+    assert.equal(contexts.length, 1, 'the offer ran once');
+    assert.equal(contexts[0].root, dir, 'against the scanned repository');
+    assert.equal(contexts[0].isTTY, true);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

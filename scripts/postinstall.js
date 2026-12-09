@@ -1,7 +1,9 @@
-// The install script (npm postinstall): our package installs what it depends on. It
-// runs the interactive installer — verify the npm analyzers, then ask (on a TTY, not
-// CI) before installing Python and lizard. It is idempotent, never prompts in CI or
-// without a TTY, never runs sudo, and always exits 0. CODETRIAGE_SKIP_SETUP=1 skips it.
+// The install script (npm postinstall): an opportunistic hook — npm 11.19 and later do
+// not run install scripts unless they are approved, so the same offer is also made on
+// the first `slice`/`mcp` run (see `offerSetup`). It runs the interactive installer:
+// verify the npm analyzers, then ask (on a TTY, not CI) before installing Python and
+// lizard. It is idempotent, never prompts in CI or without a TTY, never runs sudo, and
+// always exits 0. CODETRIAGE_SKIP_SETUP=1 skips it.
 
 import { pathToFileURL } from 'node:url';
 

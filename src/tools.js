@@ -1,6 +1,32 @@
-// Detection of the optional external tools, in one place. It lives outside `src/core`
-// because it names the tools; the core judges analyzers, not specific binaries. Every
-// function takes the runtime port and never throws.
+// Detections of the optional external tools, in one place. It lives outside
+// `src/core` because it names the tools; the core judges analyzers, not specific
+// binaries. Every function takes the runtime port and never throws.
+
+// node resolves a package by walking `node_modules` up from the importing file, and
+// npm hoists: our own dependencies normally sit one or more levels ABOVE our package
+// directory, so `<package>/node_modules/...` usually does not exist after a normal
+// install. Every place a package could be under any of `starts`, nearest first.
+export function nodeModulesPaths(runtime, start, segments) {
+  const places = [];
+  let current = runtime.resolve(start);
+  for (;;) {
+    places.push(runtime.join(current, 'node_modules', ...segments));
+    const parent = runtime.dirname(current);
+    if (parent === current) return places;
+    current = parent;
+  }
+}
+
+// The first existing place for `segments` (e.g. ['.bin', 'depcruise.cmd'] or
+// ['typescript', 'package.json']) under any of `starts`, or null.
+export function findInNodeModules(runtime, starts, segments) {
+  for (const start of starts) {
+    for (const place of nodeModulesPaths(runtime, start, segments)) {
+      if (runtime.exists(place)) return place;
+    }
+  }
+  return null;
+}
 
 export const PYTHON_INTERPRETERS = Object.freeze([
   { file: 'python3', prefix: [] },

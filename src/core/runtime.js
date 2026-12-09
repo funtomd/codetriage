@@ -15,7 +15,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 
 // Build a runtime object. Overrides let a test replace any single port.
@@ -72,6 +72,10 @@ export function createRuntime(overrides = {}) {
         maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
         encoding: 'utf8',
         windowsHide: true,
+        // execFileSync inherits stderr by default, so a failing child (a `where` miss, a
+        // launcher stub) would write its own message into OUR stderr. Pipe it instead:
+        // the caller reads `stderr` from the returned status.
+        stdio: ['pipe', 'pipe', 'pipe'],
       };
       try {
         let stdout;
@@ -96,6 +100,12 @@ export function createRuntime(overrides = {}) {
     // --- temp + path helpers ---
     tmpdir() {
       return tmpdir();
+    },
+    // A per-user cache directory for state that must survive a run (the remembered
+    // answer to the install offer). Never a temp directory: it would be cleaned.
+    cacheDir() {
+      const base = process.env.LOCALAPPDATA || process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache');
+      return path.join(base, 'codetriage');
     },
     mkdtemp(prefix) {
       return mkdtempSync(path.join(tmpdir(), prefix));

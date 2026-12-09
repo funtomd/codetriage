@@ -20,8 +20,9 @@ function fakeRuntime({ exists = [], where = null, nodeProbe = 3, depcruise = { s
   const calls = [];
   return {
     sep: '\\',
-    join: (...parts) => path.join(...parts),
+    join: path.join,
     dirname: (p) => path.dirname(p),
+    resolve: (p) => path.resolve(p),
     exists: (p) => exists.some((entry) => norm(p) === norm(entry)),
     mkdtemp: () => 'TMP',
     readText: () => report,
@@ -69,18 +70,46 @@ test('transpiler missing (repo has TS): unavailable typescript-missing, depcruis
   assert.ok(!runtime.calls.includes('depcruise.cmd'), 'depcruise never ran');
 });
 
-test('the binary and the transpiler are found in the package\'s own node_modules', async () => {
+test('the binary and the transpiler are found in a hoisted or a nested node_modules', async () => {
   const ownRoot = fileURLToPath(new URL('../../', import.meta.url));
-  const ownBin = path.join(ownRoot, 'node_modules', '.bin', 'depcruise.cmd');
-  const ownTs = path.join(ownRoot, 'node_modules', 'typescript', 'package.json');
   const report = JSON.stringify({ modules: [{ source: 'src/a.ts', dependencies: [{ resolved: 'src/b.ts', couldNotResolve: false }] }] });
-  // The target has neither a binary nor a transpiler: only our own install does.
-  const runtime = fakeRuntime({ exists: [TSCONFIG, ownBin, ownTs], where: null, nodeProbe: 3, report });
+  const layouts = {
+    // npm hoists: our dependencies sit one or two levels above the package directory
+    hoisted: path.resolve(ownRoot, '..'),
+    'hoisted further': path.resolve(ownRoot, '..', '..'),
+    // a linked or pnpm-nested install keeps them inside the package
+    nested: ownRoot,
+  };
+  for (const [label, base] of Object.entries(layouts)) {
+    const bin = path.join(base, 'node_modules', '.bin', 'depcruise.cmd');
+    const ts = path.join(base, 'node_modules', 'typescript', 'package.json');
+    const runtime = fakeRuntime({ exists: [TSCONFIG, bin, ts], where: null, nodeProbe: 3, report });
+    const result = await analyzer.run(context(runtime, ['src/a.ts', 'src/b.ts']));
+    assert.equal(result.status, 'ok', `${label}: ${JSON.stringify(result.warnings)}`);
+    assert.ok(runtime.calls.includes(bin), `${label}: the resolved binary was run`);
+    assert.deepEqual(result.edges, [['src/a.ts', 'src/b.ts']], label);
+    assert.ok(!runtime.calls.some((call) => call.startsWith('depcruise.cmd')), `${label}: the bare name (PATH) is not used`);
+  }
+});
+
+test('a hoisted install resolves the transpiler two levels up, without PATH (B4)', async () => {
+  const ownRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const bin = path.join(path.resolve(ownRoot, '..'), 'node_modules', '.bin', 'depcruise.cmd');
+  const ts = path.join(path.resolve(ownRoot, '..', '..'), 'node_modules', 'typescript', 'package.json');
+  const report = JSON.stringify({ modules: [{ source: 'src/a.ts', dependencies: [{ resolved: 'src/b.ts', couldNotResolve: false }] }] });
+  const runtime = fakeRuntime({ exists: [TSCONFIG, bin, ts], where: null, nodeProbe: 3, report });
   const result = await analyzer.run(context(runtime, ['src/a.ts', 'src/b.ts']));
   assert.equal(result.status, 'ok', JSON.stringify(result.warnings));
-  assert.ok(runtime.calls.includes(ownBin), 'the package\'s own binary was run');
-  assert.deepEqual(result.edges, [['src/a.ts', 'src/b.ts']]);
-  assert.ok(!runtime.calls.some((call) => call.startsWith('depcruise.cmd')), 'the bare name (PATH) is not used');
+});
+
+test('a Vue target without @vue/compiler-sfc is warned, not silently cycle-free', async () => {
+  const ownRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const bin = path.join(ownRoot, 'node_modules', '.bin', 'depcruise.cmd');
+  const ts = path.join(ownRoot, 'node_modules', 'typescript', 'package.json');
+  const report = JSON.stringify({ modules: [{ source: 'src/A.vue', dependencies: [] }] });
+  const runtime = fakeRuntime({ exists: [TSCONFIG, bin, ts], where: null, nodeProbe: 3, report });
+  const result = await analyzer.run(context(runtime, ['src/A.vue']));
+  assert.ok(result.warnings.some((warning) => /@vue\/compiler-sfc/.test(warning)), JSON.stringify(result.warnings));
 });
 
 test('transpiler present beside the binary when the target lacks it', async () => {

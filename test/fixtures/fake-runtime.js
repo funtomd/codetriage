@@ -31,7 +31,8 @@ export function makeRuntime(options = {}) {
     readText: options.readText ?? (() => ''),
     remove: () => {},
     mkdtemp: () => 'TMP',
-    writeText: () => {},
+    cacheDir: () => options.cacheDir ?? 'C:/cache/codetriage',
+    writeText: options.writeText ?? (() => {}),
     mkdirp: () => {},
     execFile(file, args = []) {
       calls.push(`${file} ${args.join(' ')}`);

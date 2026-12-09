@@ -10,13 +10,27 @@ import { slice as coreSlice } from '../core/slice.js';
 import { builtinAnalyzers } from '../adapters/index.js';
 import { toNdjson } from '../core/serialise.js';
 import { render } from '../consumers/html.js';
+import { offerSetup } from '../installer.js';
 
 export async function run(options) {
   const target = options.path ?? '.';
   const out = options.out ?? target;
   const stderr = options.stderr ?? process.stderr;
-  const runtime = createRuntime();
+  const runtime = options.runtime ?? createRuntime();
   const analyzers = options.analyzers ?? builtinAnalyzers;
+
+  // The install offer lives here, not only in postinstall: current npm does not run
+  // install scripts, so a first run is the first moment we can ask.
+  const startInstall = options.startInstall ?? offerSetup;
+  await startInstall({
+    runtime,
+    platform: options.platform ?? process.platform,
+    env: options.env ?? process.env,
+    isTTY: options.isTTY ?? Boolean(process.stdin.isTTY),
+    stdout: stderr,
+    ask: options.ask,
+    root: target,
+  });
 
   const started = process.hrtime.bigint();
   const assembled = await coreSlice(runtime, target, { config: options.config, analyzers });
