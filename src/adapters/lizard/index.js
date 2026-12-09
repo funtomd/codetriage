@@ -1,7 +1,8 @@
 // own/lizard: the complexity adapter. It discovers a Python interpreter, runs
-// `python -m lizard -Ecognitive --csv` over the candidate source, and fills the four
-// complexity fields. Absent interpreter or absent lizard is `unavailable` with
-// reason `lizard-missing`, fields null, exit 0 — the same rule as every adapter.
+// `python -m lizard -Ecognitive --csv` once per language over the candidate source,
+// and fills the four complexity fields. Absent interpreter or absent lizard is
+// `unavailable` with reason `lizard-missing`, fields null, exit 0 — the same rule as
+// every adapter.
 
 import { findPython, hasLizard } from '../../tools.js';
 
@@ -22,8 +23,25 @@ function topSegment(file) {
   return slash === -1 ? '' : file.slice(0, slash);
 }
 
+// The language as lizard names it on `-l`. JavaScript covers .js/.jsx/.mjs/.cjs in
+// lizard's own extension map; Vue has its own reader that measures the script block.
+const LIZARD_LANGUAGE = Object.freeze({
+  typescript: 'typescript',
+  javascript: 'javascript',
+  vue: 'vue',
+  python: 'python',
+});
+
 export function supports(language) {
-  return language === 'typescript' || language === 'python';
+  return Object.hasOwn(LIZARD_LANGUAGE, language);
+}
+
+function languageOf(file) {
+  if (file.endsWith('.py')) return 'python';
+  if (/\.(ts|tsx|mts|cts)$/.test(file)) return 'typescript';
+  if (/\.(js|jsx|mjs|cjs)$/.test(file)) return 'javascript';
+  if (file.endsWith('.vue')) return 'vue';
+  return null;
 }
 
 function toPosix(value) {
@@ -107,18 +125,19 @@ export async function run(context) {
     };
   }
 
-  const byLanguage = { typescript: [], python: [] };
+  const byLanguage = { typescript: [], javascript: [], vue: [], python: [] };
   for (const file of context.files) {
     if (COMPLEXITY_EXCLUDED_DIRS.has(topSegment(file))) continue;
-    const language = context.languages?.get?.(file) ?? (file.endsWith('.py') ? 'python' : file.endsWith('.ts') || file.endsWith('.tsx') ? 'typescript' : null);
-    if (language === 'typescript' || language === 'python') byLanguage[language].push(file);
+    const language = context.languages?.get?.(file) ?? languageOf(file);
+    if (language && byLanguage[language]) byLanguage[language].push(file);
   }
 
   // Every candidate of a supported language is measured: a file with no functions is
   // a measured zero, never null.
   const values = {};
-  for (const file of byLanguage.typescript) values[file] = { complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 };
-  for (const file of byLanguage.python) values[file] = { complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 };
+  for (const files of Object.values(byLanguage)) {
+    for (const file of files) values[file] = { complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 };
+  }
 
   const rootPosix = toPosix(root).replace(/\/+$/, '');
   for (const [language, files] of Object.entries(byLanguage)) {

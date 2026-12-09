@@ -75,7 +75,10 @@ The pagination is exactly the graph: `own/cycles` and any graph consumer run aft
 | Python 3 | runs lizard and the Python import scan | https://www.python.org/ |
 
 `dependency-cruiser` and `jscpd` are dependencies of this package — installing `codetriage` fetches them, so
-there is nothing to fetch by hand. The postinstall script then checks Python and lizard: when either is missing
+there is nothing to fetch by hand. So are the two transpilers the graph producer itself needs: `typescript`
+(it parses and resolves the TypeScript, including the `paths` aliases of the target's tsconfig) and
+`@vue/compiler-sfc` (without it every `.vue` module has no dependencies, so no Vue cycle is ever seen). The
+postinstall script then checks Python and lizard: when either is missing
 it prints what is missing, which fields that disables (`complexity`, `logic_complexity`, `max_cx_per_fn`,
 `long_method`) and the exact command about to run, then asks **Install now? [Y/n]** — on yes it installs Python
 with the platform's package manager (winget on Windows, brew on macOS, apt/dnf/pacman on Linux, never with

@@ -16,6 +16,7 @@ export function makeRuntime(options = {}) {
   const pip = options.pip ?? { status: 0, stdout: '', stderr: '' };
   const exists = options.exists ?? (() => false);
   const where = options.where ?? false;
+  const stat = options.stat ?? (() => ({ size: 1, directory: false, file: true }));
   const calls = [];
 
   return {
@@ -26,6 +27,7 @@ export function makeRuntime(options = {}) {
     resolve: (target) => path.resolve(target),
     realpath: (target) => target,
     exists,
+    stat,
     readText: options.readText ?? (() => ''),
     remove: () => {},
     mkdtemp: () => 'TMP',
@@ -34,7 +36,8 @@ export function makeRuntime(options = {}) {
     execFile(file, args = []) {
       calls.push(`${file} ${args.join(' ')}`);
       if (file === 'where' || file === 'which') {
-        return { status: where ? 0 : 1, stdout: where ? 'C:/bin/tool.cmd' : '', stderr: '' };
+        const output = typeof where === 'string' ? where : `C:/bin/${args[0]}`;
+        return { status: where ? 0 : 1, stdout: where ? output : '', stderr: '' };
       }
       if (MANAGERS.has(file)) {
         if (options.installMakesPython) pythonState.py = 0;
@@ -46,7 +49,10 @@ export function makeRuntime(options = {}) {
       }
       const last = args[args.length - 1];
       if (last === '--version' && !args.includes('lizard')) {
-        const status = Object.prototype.hasOwnProperty.call(pythonState, file) ? pythonState[file] : 1;
+        // A resolved path is matched by its base name so `where` output stays usable
+        const base = path.basename(file, path.extname(file));
+        const known = Object.prototype.hasOwnProperty.call(pythonState, file) ? file : Object.prototype.hasOwnProperty.call(pythonState, base) ? base : null;
+        const status = known === null ? 1 : pythonState[known];
         return { status, stdout: status === 0 ? 'Python 3' : '', stderr: status === 0 ? '' : 'not found' };
       }
       if (args.includes('lizard') && args.includes('--version')) {

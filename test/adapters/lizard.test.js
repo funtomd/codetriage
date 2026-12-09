@@ -24,12 +24,13 @@ function context(runtime) {
   };
 }
 
-test('it owns the four complexity fields for TypeScript and Python', () => {
+test('it owns the four complexity fields for TypeScript, JavaScript, Vue and Python', () => {
   assert.equal(analyzer.id, 'own/lizard');
   assert.deepEqual(analyzer.provides, ['complexity', 'logic_complexity', 'max_cx_per_fn', 'long_method']);
   assert.equal(analyzer.supports('typescript'), true);
+  assert.equal(analyzer.supports('javascript'), true);
+  assert.equal(analyzer.supports('vue'), true);
   assert.equal(analyzer.supports('python'), true);
-  assert.equal(analyzer.supports('javascript'), false);
 });
 
 test('file sums, max and long-method count come from the lizard rows', async () => {
@@ -73,4 +74,28 @@ test('migrations are out of the complexity scope (measured null, not zero)', asy
   assert.equal(result.status, 'ok');
   assert.ok(!('migrations/x.ts' in result.values), 'the migration file is not measured for complexity');
   assert.ok('src/a.ts' in result.values);
+});
+
+test('JavaScript (.cjs) and Vue files are measured, each under its own lizard language', async () => {
+  const JS = '4,2,20,1,4,"run@1-4@src/tool.cjs","src/tool.cjs","run","run( )",1,4,2';
+  const VUE = '12,3,60,0,12,"setup@1-12@src/Card.vue","src/Card.vue","setup","setup( )",1,12,5';
+  const runtime = makeRuntime({
+    python: { py: 0 },
+    lizard: true,
+    lizardRuns: { javascript: { status: 0, stdout: JS }, vue: { status: 0, stdout: VUE } },
+  });
+  const ctx = {
+    root: '.',
+    files: ['src/tool.cjs', 'src/Card.vue'],
+    languages: new Map([['src/tool.cjs', 'javascript'], ['src/Card.vue', 'vue']]),
+    inputs: {},
+    options: {},
+    runtime,
+  };
+  const result = await analyzer.run(ctx);
+  assert.equal(result.status, 'ok');
+  assert.deepEqual(result.values['src/tool.cjs'], { complexity: 2, logic_complexity: 2, max_cx_per_fn: 2, long_method: 0 });
+  assert.deepEqual(result.values['src/Card.vue'], { complexity: 5, logic_complexity: 3, max_cx_per_fn: 5, long_method: 1 });
+  assert.ok(runtime.calls.some((call) => call.includes('-l javascript')), 'javascript requested from lizard');
+  assert.ok(runtime.calls.some((call) => call.includes('-l vue')), 'vue requested from lizard');
 });

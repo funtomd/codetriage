@@ -23,3 +23,16 @@ test('hasLizard reflects the lizard probe', () => {
   assert.equal(hasLizard(makeRuntime({ python: { py: 0 }, lizard: false }), present, '.'), false);
   assert.equal(hasLizard(null, null, '.'), false);
 });
+
+test('a zero-byte launcher alias is skipped and the real interpreter path is used', () => {
+  const alias = 'C:/Users/x/AppData/Local/Microsoft/WindowsApps/python3.exe';
+  const real = 'C:/Users/x/AppData/Local/Python/bin/python3.exe';
+  const runtime = makeRuntime({
+    where: `${alias}\r\n${real}\r\n`,
+    stat: (target) => ({ size: target === alias ? 0 : 1000, directory: false, file: true }),
+    python: { [real]: 0 },
+  });
+  const interpreter = findPython(runtime, '.');
+  assert.equal(interpreter.file, real, 'the stub is never launched and the real path is returned');
+  assert.ok(!runtime.calls.some((call) => call.startsWith(alias)), 'the stub is not probed');
+});

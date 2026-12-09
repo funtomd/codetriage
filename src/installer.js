@@ -4,7 +4,11 @@
 // Python via the platform package manager (or prints the python.org URL), then lizard
 // via pip --user. It never runs sudo, never blocks a build, and always exits 0.
 
+import { fileURLToPath } from 'node:url';
+
 import { findPython, hasLizard } from './tools.js';
+
+const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
 
 export const NPM_ANALYZERS = Object.freeze([
   { label: 'dependency-cruiser', bin: 'depcruise' },
@@ -22,17 +26,19 @@ export function pipCommand(interpreter) {
   return [...py, '-m', 'pip', 'install', '--user', '--disable-pip-version-check', 'lizard'].join(' ');
 }
 
-// Whether one npm analyzer resolved: its local bin answers `--version`, or it is on
-// the executable path.
+// Whether one npm analyzer resolved. The analyzers are our own dependencies, so our
+// package's .bin is the first place to look (the operand may be a scanned repository
+// that has nothing installed), then the root's own .bin, then the executable path.
 export function analyzerResolves(runtime, root, bin) {
   const windows = runtime.sep === '\\';
   const name = windows ? `${bin}.cmd` : bin;
-  const local = runtime.join(root, 'node_modules', '.bin', name);
-  if (runtime.exists(local)) {
+  for (const base of [PACKAGE_ROOT, root]) {
+    const local = runtime.join(base, 'node_modules', '.bin', name);
+    if (!runtime.exists(local)) continue;
     try {
       if (runtime.execFile(local, ['--version']).status === 0) return true;
     } catch {
-      // fall through to the PATH probe
+      // fall through to the next place
     }
   }
   try {

@@ -3,7 +3,10 @@
 // count per file by taking the union of the ranges, so two clones over the same
 // lines count once. The source text the report carries is dropped; paths arrive
 // with the host separator and are normalised, and the report is normalised to a
-// count so its own worker-order never reaches an artifact.
+// count so its own worker-order never reaches an artifact. The analyzer is one of
+// our own dependencies, so its binary is looked for in our package first.
+
+import { fileURLToPath } from 'node:url';
 
 export const id = 'jscpd';
 export const provides = ['dup_lines'];
@@ -11,6 +14,8 @@ export const provides = ['dup_lines'];
 export function supports(language) {
   return language === 'typescript' || language === 'javascript' || language === 'vue' || language === 'python';
 }
+
+const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 function toPosix(value) {
   return String(value ?? '').replace(/\\/g, '/');
@@ -51,8 +56,10 @@ function unionLength(ranges) {
 export async function run(context) {
   const { runtime, root } = context;
   const windows = runtime.sep === '\\';
-  const localBin = runtime.join(root, 'node_modules', '.bin', windows ? 'jscpd.cmd' : 'jscpd');
-  const binary = runtime.exists(localBin) ? localBin : windows ? 'jscpd.cmd' : 'jscpd';
+  const binName = windows ? 'jscpd.cmd' : 'jscpd';
+  const ownBin = runtime.join(PACKAGE_ROOT, 'node_modules', '.bin', binName);
+  const localBin = runtime.join(root, 'node_modules', '.bin', binName);
+  const binary = runtime.exists(ownBin) ? ownBin : runtime.exists(localBin) ? localBin : binName;
 
   const tmp = runtime.mkdtemp('codetriage-jscpd-');
   const reportPath = runtime.join(tmp, 'jscpd-report.json');

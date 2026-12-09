@@ -8,17 +8,50 @@ export const PYTHON_INTERPRETERS = Object.freeze([
   { file: 'py', prefix: ['-3'] },
 ]);
 
-// The first interpreter that answers `--version`, or null. Probe order matches the
-// Python import adapter.
+// Candidates to probe for one interpreter name. On Windows the executable path can
+// resolve to an "App Execution Alias" — a 0-byte stub in WindowsApps that answers
+// with a Store prompt written straight to our own stderr and status 9009. Skip a
+// zero-byte shim before launching it, and keep the full path of the real binary so
+// the later probes do not land on the stub again through PATH.
+function candidates(runtime, name, windows) {
+  if (!windows) return [name];
+  let where;
+  try {
+    where = runtime.execFile('where', [name]);
+  } catch {
+    return [name];
+  }
+  if (!where || where.status !== 0) return [name];
+  const paths = String(where.stdout ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .filter((path) => {
+      // A launcher stub cannot even be stat'ed (EACCES) or is a zero-byte file;
+      // launching one writes its prompt into our stderr and returns 9009.
+      try {
+        return runtime.stat(path).size > 0;
+      } catch {
+        return false;
+      }
+    });
+  return paths;
+}
+
+// The first interpreter that answers `--version`, or null. Shared by the adapter,
+// doctor, setup and postinstall so the probe order is defined once.
 export function findPython(runtime, cwd) {
+  const windows = runtime.sep === '\\';
   for (const interpreter of PYTHON_INTERPRETERS) {
-    let probe;
-    try {
-      probe = runtime.execFile(interpreter.file, [...interpreter.prefix, '--version'], { cwd });
-    } catch {
-      continue;
+    for (const file of candidates(runtime, interpreter.file, windows)) {
+      let probe;
+      try {
+        probe = runtime.execFile(file, [...interpreter.prefix, '--version'], { cwd });
+      } catch {
+        continue;
+      }
+      if (probe && probe.status === 0) return { file, prefix: interpreter.prefix };
     }
-    if (probe && probe.status === 0) return interpreter;
   }
   return null;
 }

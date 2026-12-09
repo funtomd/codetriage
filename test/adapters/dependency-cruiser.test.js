@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import analyzer from '../../src/adapters/dependency-cruiser/index.js';
 
@@ -66,6 +67,20 @@ test('transpiler missing (repo has TS): unavailable typescript-missing, depcruis
   assert.equal(result.status, 'unavailable');
   assert.equal(result.reason, 'typescript-missing');
   assert.ok(!runtime.calls.includes('depcruise.cmd'), 'depcruise never ran');
+});
+
+test('the binary and the transpiler are found in the package\'s own node_modules', async () => {
+  const ownRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const ownBin = path.join(ownRoot, 'node_modules', '.bin', 'depcruise.cmd');
+  const ownTs = path.join(ownRoot, 'node_modules', 'typescript', 'package.json');
+  const report = JSON.stringify({ modules: [{ source: 'src/a.ts', dependencies: [{ resolved: 'src/b.ts', couldNotResolve: false }] }] });
+  // The target has neither a binary nor a transpiler: only our own install does.
+  const runtime = fakeRuntime({ exists: [TSCONFIG, ownBin, ownTs], where: null, nodeProbe: 3, report });
+  const result = await analyzer.run(context(runtime, ['src/a.ts', 'src/b.ts']));
+  assert.equal(result.status, 'ok', JSON.stringify(result.warnings));
+  assert.ok(runtime.calls.includes(ownBin), 'the package\'s own binary was run');
+  assert.deepEqual(result.edges, [['src/a.ts', 'src/b.ts']]);
+  assert.ok(!runtime.calls.some((call) => call.startsWith('depcruise.cmd')), 'the bare name (PATH) is not used');
 });
 
 test('transpiler present beside the binary when the target lacks it', async () => {

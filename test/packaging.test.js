@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 
 test('the analyzers are real dependencies, not devDependencies or peers', () => {
-  assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), ['dependency-cruiser', 'jscpd']);
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(), ['@vue/compiler-sfc', 'dependency-cruiser', 'jscpd', 'typescript']);
   assert.equal(manifest.devDependencies, undefined);
   assert.equal(manifest.peerDependencies, undefined);
 });

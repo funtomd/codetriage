@@ -1,9 +1,14 @@
-// dependency-cruiser: the TypeScript/JavaScript/Vue graph producer. It resolves the
-// analyzer binary from the target and then from the executable path, ensures the
-// TypeScript transpiler is actually resolvable (depcruise resolves `typescript`
-// from its own install location, so a scratch install without it cruises zero
-// modules and exits 0), passes the target's tsconfig so path aliases resolve, does
-// not descend into node_modules, and returns the edges between candidate files.
+// dependency-cruiser: the TypeScript/JavaScript/Vue graph producer. The analyzer is
+// one of our own dependencies, so the binary is looked for in our package's
+// node_modules/.bin first, then in the target and finally on the executable path;
+// the transpiler is looked for in the same places (depcruise resolves `typescript`
+// and `@vue/compiler-sfc` from its own install location, so a missing transpiler
+// cruises zero modules and exits 0, and a missing Vue compiler gives every .vue
+// module zero dependencies). It passes the target's tsconfig so path aliases
+// resolve, does not descend into node_modules, and returns the edges between
+// candidate files.
+
+import { fileURLToPath } from 'node:url';
 
 export const id = 'dependency-cruiser';
 export const provides = [];
@@ -12,6 +17,10 @@ export const requires = [];
 export function supports(language) {
   return language === 'typescript' || language === 'javascript' || language === 'vue';
 }
+
+// This package's own root: the analyzers are dependencies, so their binaries and
+// the transpilers they need live beside our source, not in the target repository.
+const PACKAGE_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
 function toPosix(value) {
   return String(value ?? '').replace(/\\/g, '/');
@@ -39,14 +48,19 @@ function resolveBinaryPath(runtime, binary, windows) {
 }
 
 // depcruise parses TypeScript only when `typescript` is resolvable from where it is
-// installed. Look beside the binary, then in the target, then via a node resolve.
+// installed. Look beside our own install, then beside the binary, then in the
+// target, then via a node resolve.
 function typescriptAvailable(runtime, root, binary, windows) {
-  if (runtime.exists(runtime.join(root, 'node_modules', 'typescript', 'package.json'))) return true;
+  const places = [
+    runtime.join(PACKAGE_ROOT, 'node_modules', 'typescript', 'package.json'),
+    runtime.join(root, 'node_modules', 'typescript', 'package.json'),
+  ];
   const full = resolveBinaryPath(runtime, binary, windows);
   if (full) {
     const nodeModules = runtime.dirname(runtime.dirname(full));
-    if (runtime.exists(runtime.join(nodeModules, 'typescript', 'package.json'))) return true;
+    places.push(runtime.join(nodeModules, 'typescript', 'package.json'));
   }
+  if (places.some((place) => runtime.exists(place))) return true;
   const probe = runtime.execFile('node', ['-e', "try{require.resolve('typescript')}catch(e){process.exit(3)}"], { cwd: root });
   return probe.status === 0;
 }
@@ -74,11 +88,15 @@ function edgesOf(modules, candidates, rootPosix) {
 export async function run(context) {
   const { runtime, root } = context;
   const windows = runtime.sep === '\\';
-  const localBin = runtime.join(root, 'node_modules', '.bin', windows ? 'depcruise.cmd' : 'depcruise');
-  const binary = runtime.exists(localBin) ? localBin : windows ? 'depcruise.cmd' : 'depcruise';
+  const binName = windows ? 'depcruise.cmd' : 'depcruise';
+  const ownBin = runtime.join(PACKAGE_ROOT, 'node_modules', '.bin', binName);
+  const localBin = runtime.join(root, 'node_modules', '.bin', binName);
+  const binary = runtime.exists(ownBin) ? ownBin : runtime.exists(localBin) ? localBin : binName;
 
-  const tsconfig = runtime.join(root, 'tsconfig.json');
-  const hasTsConfig = runtime.exists(tsconfig);
+  const tsconfig = ['tsconfig.json', 'jsconfig.json']
+    .map((name) => runtime.join(root, name))
+    .find((candidate) => runtime.exists(candidate));
+  const hasTsConfig = Boolean(tsconfig);
   const hasTypeScript = context.files.some((file) => file.endsWith('.ts') || file.endsWith('.tsx'));
 
   // Cruise only the candidate source: depcruise does not recurse a bare directory
@@ -139,15 +157,22 @@ export async function run(context) {
     }
 
     let unresolved = 0;
+    let relative = 0;
     for (const module of modules) {
       for (const dependency of Array.isArray(module.dependencies) ? module.dependencies : []) {
-        if (dependency.couldNotResolve) unresolved += 1;
+        if (!dependency.couldNotResolve) continue;
+        unresolved += 1;
+        if (/^[./]/.test(String(dependency.module ?? ''))) relative += 1;
       }
     }
 
     const candidates = new Set(context.files);
     const rootPosix = toPosix(root).replace(/\/+$/, '');
-    const warnings = unresolved > 0 ? [`${id}: ${unresolved} import edges did not resolve`] : [];
+    // The breakdown separates a real hole (a relative import that did not resolve)
+    // from a target whose own dependencies are not installed.
+    const warnings = unresolved > 0
+      ? [`${id}: ${unresolved} import edges did not resolve (${relative} relative, ${unresolved - relative} to packages not installed in the target)`]
+      : [];
     return { status: 'ok', reason: null, edges: edgesOf(modules, candidates, rootPosix), warnings };
   } finally {
     try {
