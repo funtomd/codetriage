@@ -36,3 +36,6 @@ Thumbs.db
 specs/*/.run.json
 specs/*/.run.jsonl
 # speclevel: end
+
+# specifications are a planning artefact: they travel with the worktree, never committed
+specs/
