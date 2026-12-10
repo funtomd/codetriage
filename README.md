@@ -110,7 +110,7 @@ One tool, one required argument `report`:
 | `report` | Returns |
 |---|---|
 | `summary` | Files by language, summed `loc`/`rloc`, cycle and clone counts, unmeasured count per field, every analyzer with status and reason; `path` narrows it to one subtree and `scope` names that subtree (`null` for the whole repository) |
-| `files` | Worst files ranked; `n` (default 20, 1тАУ1000), `metric` (`score`, `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`), `path` prefix. Each record carries its ranked value in `score`, plus the weights used, the total and the excluded count |
+| `files` | Worst files ranked; `n` (default 20, 1–1000), `metric` (`score`, `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`), `path` prefix. Each record carries its ranked value in `score`, plus the weights used, the total and the excluded count |
 | `file` | One file by `path`: its `metrics/v1` record, score, rank position, cycle group, `measured` flags. An unknown path is refused with up to five closest paths, and the answer carries the slice's own spelling of the path — on a filesystem that ignores case, so does a differently-cased request |
 | `cycles` | Cycle groups (`kind: "module"`) with member chains |
 | `duplicates` | Clone pairs with both line ranges; `path` filters |
