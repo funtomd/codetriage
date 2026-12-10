@@ -10,8 +10,8 @@ import { analyzerResolves } from '../installer.js';
 export function doctorRows(runtime, root) {
   const python = findPython(runtime, root);
   return [
-    { tool: 'dependency-cruiser', provides: 'import graph, cycles', present: analyzerResolves(runtime, root, 'depcruise'), remediation: 'reinstall codetriage if this persists' },
-    { tool: 'jscpd', provides: 'duplicated lines, clone pairs', present: analyzerResolves(runtime, root, 'jscpd'), remediation: 'reinstall codetriage if this persists' },
+    { tool: 'dependency-cruiser', provides: 'import graph, cycles', present: analyzerResolves(runtime, root, 'depcruise'), remediation: 'reinstall @funtomd/codetriage if this persists' },
+    { tool: 'jscpd', provides: 'duplicated lines, clone pairs', present: analyzerResolves(runtime, root, 'jscpd'), remediation: 'reinstall @funtomd/codetriage if this persists' },
     { tool: 'Python 3', provides: 'runs lizard and the Python import scan', present: python !== null, remediation: 'a system prerequisite for complexity' },
     { tool: 'lizard', provides: 'cyclomatic and cognitive complexity', present: hasLizard(runtime, python, root), remediation: 'codetriage setup installs it' },
   ];
