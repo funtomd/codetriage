@@ -1,6 +1,6 @@
 {
   "name": "@funtomd/codetriage",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "One command turns a repository into a ranked list of files worth fixing first, and serves the same data to an agent over MCP.",
   "type": "module",
   "bin": {
