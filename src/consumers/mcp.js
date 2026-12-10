@@ -107,6 +107,16 @@ function idOf(line) {
   return null;
 }
 
+function methodOf(line) {
+  try {
+    const message = JSON.parse(line);
+    if (message !== null && typeof message === 'object' && typeof message.method === 'string') return message.method;
+  } catch {
+    // a frame we cannot read has no method; it is answered as a parse error
+  }
+  return null;
+}
+
 function pathMatches(filePath, prefix) {
   if (!prefix) return true;
   return filePath === prefix || filePath.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`) || filePath.startsWith(prefix);
@@ -301,7 +311,12 @@ export function handleLine(slice, line) {
 // because the loader is memoized here for every later call. It is not preloaded: the
 // analysis is synchronous child-process work that freezes the loop for its whole run, so a
 // start after the handshake would still swallow the frames a client sends next.
-export function serve(source, { input, output }) {
+//
+// `onFirstAnswer` is the hook for that other synchronous work — the install offer and its
+// probes: it runs once, after the answer to the first frame that is not `initialize`, which
+// is where every client sends `tools/list`. Firing it after `initialize` itself would put
+// its synchronous 150 ms between the two handshake answers and hand it to `tools/list`.
+export function serve(source, { input, output, onFirstAnswer }) {
   const lazy = typeof source === 'function';
   let pending = null;
   const loadSlice = () => {
@@ -311,24 +326,37 @@ export function serve(source, { input, output }) {
   let buffer = '';
   return new Promise((resolve) => {
     let tail = Promise.resolve();
-    const write = (response) => {
-      if (response !== null) output.write(`${JSON.stringify(response)}\n`);
+    let announced = false;
+    const announce = (method) => {
+      if (announced || method === 'initialize' || typeof onFirstAnswer !== 'function') return;
+      announced = true;
+      try {
+        Promise.resolve(onFirstAnswer()).catch(() => {});
+      } catch {
+        // the hook is non-fatal by contract: a failure must not touch the stream
+      }
+    };
+    const write = (response, method) => {
+      if (response === null) return;
+      output.write(`${JSON.stringify(response)}\n`);
+      announce(method);
     };
     const answer = async (line) => {
+      const method = methodOf(line);
       if (!lazy) {
-        write(handleLine(source, line));
+        write(handleLine(source, line), method);
         return;
       }
       // tools/call is the only method that reads the slice; the rest are protocol-only.
       if (!wantsSlice(line)) {
-        write(handleLine(null, line));
+        write(handleLine(null, line), method);
         return;
       }
       try {
-        write(handleLine(await loadSlice(), line));
+        write(handleLine(await loadSlice(), line), method);
       } catch (error) {
         // The server stays alive: the failure is this call's answer, not the stream's end.
-        write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`));
+        write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`), method);
       }
     };
     const emit = (line) => {

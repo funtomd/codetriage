@@ -1,8 +1,9 @@
 // The mcp command's startup order, which is what makes the server look alive: initialize, the
 // initialized notification and tools/list are all answered before any analysis runs, the first
 // tools/call starts it and waits, each later call reads the cached answer, a failed analysis
-// answers that call with an error instead of killing the stream, and the install offer is not on
-// the handshake's path. Driven over the real frame path with in-memory streams.
+// answers that call with an error instead of killing the stream, and the install offer runs once
+// after the handshake is answered — never between its frames. Driven over the real frame path
+// with in-memory streams.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,7 +36,7 @@ const frame = (id, method, params) => `${JSON.stringify({ jsonrpc: '2.0', id, me
 const call = (id, args) => frame(id, 'tools/call', { name: 'codetriage', arguments: args });
 
 // The offer never settles: this is the point — a hanging offer cannot hold a frame.
-function command(streams, assemble) {
+function command(streams, assemble, overrides = {}) {
   return run({
     path: '.',
     input: streams.input,
@@ -46,8 +47,45 @@ function command(streams, assemble) {
     env: {},
     assemble,
     startInstall: () => new Promise(() => {}),
+    ...overrides,
   });
 }
+
+test('the install offer is not started before the initialize answer, and starts after the next one', async () => {
+  const streams = harness();
+  const order = [];
+  const write = streams.output.write.bind(streams.output);
+  streams.output.write = (chunk) => {
+    order.push('frame');
+    return write(chunk);
+  };
+  const done = command(
+    streams,
+    () => new Promise(() => {}),
+    {
+      startInstall: async () => {
+        order.push('offer');
+        return 0;
+      },
+    },
+  );
+
+  streams.input.write(frame(1, 'initialize', {}));
+  await tick();
+  assert.deepEqual(order, ['frame'], 'initialize is answered before any offer probe runs');
+
+  streams.input.write(frame(2, 'tools/list'));
+  await tick();
+  assert.deepEqual(order, ['frame', 'frame', 'offer'], 'the offer starts once the handshake is answered, not between its frames');
+  assert.equal(streams.frames.length, 2);
+
+  streams.input.write(frame(3, 'tools/list'));
+  await tick();
+  assert.equal(order.filter((entry) => entry === 'offer').length, 1, 'and it runs once');
+
+  streams.input.end();
+  await done;
+});
 
 test('initialize, the initialized notification and tools/list all answer before the slice starts', async () => {
   const streams = harness();
