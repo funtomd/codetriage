@@ -120,6 +120,9 @@ export function createRuntime(overrides = {}) {
     dirname: path.dirname,
     basename: path.basename,
     sep: path.sep,
+    // The platform is a fact, not an assumption: a POSIX absolute path is compared
+    // case-sensitively on Linux and case-insensitively on macOS, and a test can model either.
+    platform: process.platform,
 
     ...overrides,
   };

@@ -23,6 +23,9 @@ export const AGENTS = Object.freeze([
     id: 'opencode',
     label: 'opencode',
     cli: 'opencode',
+    // The global config directory, and the one XDG asks for: on a machine that sets
+    // XDG_CONFIG_HOME, opencode lives under it, exactly as its own CLI reads it.
+    xdg: 'opencode',
     configDir: ['.config', 'opencode'],
     configFile: ['.config', 'opencode', 'opencode.jsonc'],
     add: ['mcp', 'add', SERVER_NAME, '--global', '--', ...SERVER_COMMAND],
@@ -35,6 +38,8 @@ export const AGENTS = Object.freeze([
     id: 'claude',
     label: 'Claude Code',
     cli: 'claude',
+    // Claude Code keeps its own directory and ignores XDG, so it is never moved.
+    xdg: null,
     configDir: ['.claude'],
     configFile: ['.claude.json'],
     add: ['mcp', 'add', SERVER_NAME, '-s', 'user', '--', ...SERVER_COMMAND],
@@ -45,6 +50,9 @@ export const AGENTS = Object.freeze([
     id: 'codex',
     label: 'Codex',
     cli: 'codex',
+    // XDG_CONFIG_HOME/codex when the variable is set; its own ~/.codex otherwise, which is the
+    // directory its CLI writes and reads on every platform.
+    xdg: 'codex',
     configDir: ['.codex'],
     configFile: ['.codex', 'config.toml'],
     add: ['mcp', 'add', SERVER_NAME, '--', ...SERVER_COMMAND],
@@ -52,6 +60,22 @@ export const AGENTS = Object.freeze([
     get: ['mcp', 'get', SERVER_NAME],
   },
 ]);
+
+// The directory an agent's global configuration lives in: $XDG_CONFIG_HOME/<agent> when the
+// variable is set and the agent honours it, the agent's own home-relative directory otherwise.
+// The variable arrives through the env port, so a test sets it without touching the machine.
+export function configRoot(runtime, agent, home, env = {}) {
+  const xdg = typeof env?.XDG_CONFIG_HOME === 'string' ? env.XDG_CONFIG_HOME.trim() : '';
+  // The XDG spec says a relative value is not a base directory: it is ignored, not expanded.
+  const absolute = /^([A-Za-z]:[\\/]|\/)/.test(xdg);
+  if (agent.xdg && absolute) return runtime.join(xdg, agent.xdg);
+  return runtime.join(home, ...agent.configDir);
+}
+
+function configFileOf(runtime, agent, home, env = {}) {
+  if (!agent.xdg) return runtime.join(home, ...agent.configFile);
+  return runtime.join(configRoot(runtime, agent, home, env), agent.configFile[agent.configFile.length - 1]);
+}
 
 // A bare command name is not resolved through PATHEXT by Node, and on Windows the same tool is a
 // .cmd or a .ps1 shim. Locate it once, prefer an executable or a .cmd over a PowerShell script, and
@@ -103,7 +127,7 @@ export function detectAgents(runtime, options = {}) {
   const home = homeOf(runtime, options.home);
   return AGENTS.map((agent) => {
     const hasPath = onPath(runtime, agent.cli);
-    const configDir = runtime.join(home, ...agent.configDir);
+    const configDir = configRoot(runtime, agent, home, options.env);
     const hasConfig = runtime.exists(configDir);
     const via = hasPath && hasConfig ? 'PATH and config directory' : hasPath ? 'PATH' : hasConfig ? 'config directory' : null;
     return { agent, found: via !== null, via, configDir, cli: agent.cli };
@@ -116,8 +140,8 @@ export function searchedPaths(runtime, options = {}) {
   return AGENTS.map((agent) => ({
     label: agent.label,
     command: agent.cli,
-    configDir: runtime.join(home, ...agent.configDir),
-    configFile: runtime.join(home, ...agent.configFile),
+    configDir: configRoot(runtime, agent, home, options.env),
+    configFile: configFileOf(runtime, agent, home, options.env),
   }));
 }
 
@@ -195,7 +219,7 @@ export function agentState(runtime, agent, options = {}) {
 
   // An agent whose CLI cannot report its servers: read the global file the CLI writes.
   if (!agent.list) {
-    const file = runtime.join(home, ...agent.configFile);
+    const file = configFileOf(runtime, agent, home, options.env);
     if (!runtime.exists(file)) return { state: 'absent', detail: 'no global configuration file' };
     let text;
     try {
@@ -243,7 +267,7 @@ export function agentState(runtime, agent, options = {}) {
 // back to the opencode default: an agent the person left unchecked is not written to.
 export function registerAgents(runtime, options = {}) {
   const home = homeOf(runtime, options.home);
-  const detected = options.detected ?? detectAgents(runtime, { home });
+  const detected = options.detected ?? detectAgents(runtime, { home, env: options.env });
   const found = detected.filter((entry) => entry.found);
 
   // Decision from grilling: with no agent found, the opencode integration is installed anyway
@@ -256,7 +280,7 @@ export function registerAgents(runtime, options = {}) {
       : detected.filter((entry) => entry.agent.id === 'opencode');
 
   return targets.map((entry) => {
-    const before = agentState(runtime, entry.agent, { home, cwd: home });
+    const before = agentState(runtime, entry.agent, { home, cwd: home, env: options.env });
     if (before.state === 'ours' || before.state === 'present') {
       return { ...entry, action: 'already', detail: before.detail };
     }
@@ -271,7 +295,7 @@ export function registerAgents(runtime, options = {}) {
       const why = String(added.stderr || added.stdout || '').trim().split(/\r?\n/).filter(Boolean)[0] ?? `exit ${added.status}`;
       return { ...entry, action: 'failed', detail: `\`${entry.agent.cli} ${entry.agent.add.join(' ')}\` failed: ${why}` };
     }
-    const after = agentState(runtime, entry.agent, { home, cwd: home });
+    const after = agentState(runtime, entry.agent, { home, cwd: home, env: options.env });
     if (after.state === 'absent') {
       return { ...entry, action: 'failed', detail: 'the CLI reported success but the server is still not listed' };
     }
@@ -300,8 +324,8 @@ const BUNDLED = Object.freeze({
 
 const bundledText = (kind) => readFileSync(BUNDLED[kind], 'utf8');
 
-export function assetTargets(runtime, agent, home) {
-  const root = runtime.join(home, ...agent.configDir);
+export function assetTargets(runtime, agent, home, env = {}) {
+  const root = configRoot(runtime, agent, home, env);
   const targets = [{ kind: 'skill', label: `skill ${SERVER_NAME}`, path: runtime.join(root, 'skills', SERVER_NAME, 'SKILL.md') }];
   if (agent.id === 'opencode') {
     targets.push({ kind: 'command', label: `command /${SERVER_NAME}`, path: runtime.join(root, 'commands', `${SERVER_NAME}.md`) });
@@ -351,12 +375,12 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   const note = (line) => stderr.write(`codetriage: ${line}\n`);
   const skipped = integrationsSkipped(env);
   const resolvedHome = homeOf(runtime, home);
-  const detected = detectAgents(runtime, { home: resolvedHome });
+  const detected = detectAgents(runtime, { home: resolvedHome, env });
   const found = detected.filter((entry) => entry.found);
 
   if (found.length === 0) {
     write('no coding agent found on this machine; searched:');
-    for (const entry of searchedPaths(runtime, { home: resolvedHome })) {
+    for (const entry of searchedPaths(runtime, { home: resolvedHome, env })) {
       write(`  ${entry.label}: \`${entry.command} --version\` on PATH, or the directory ${entry.configDir}`);
     }
     if (!Array.isArray(chosen)) write('installing the opencode integration by default');
@@ -401,7 +425,7 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   }
 
   const text = { skill: bundledText('skill'), command: bundledText('command') };
-  const results = registerAgents(runtime, { home: resolvedHome, detected, selection });
+  const results = registerAgents(runtime, { home: resolvedHome, detected, selection, env });
   if (selection !== null && results.length === 0) {
     write(selection.length === 0 ? 'nothing selected — no agent configuration was written' : 'no selected agent is installed on this machine — nothing was written');
   }
@@ -412,7 +436,7 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   // is what a person sees in the agent, and reporting it is the point.
   const assets = [];
   for (const result of results) {
-    for (const target of assetTargets(runtime, result.agent, resolvedHome)) {
+    for (const target of assetTargets(runtime, result.agent, resolvedHome, env)) {
       const asset = installAsset(runtime, target, text[target.kind]);
       assets.push({ agent: result.agent.id, ...asset });
       write(assetRow(result.agent, asset));
@@ -424,8 +448,8 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
 // What `doctor` says about each agent: found how, and whether the MCP tool is registered there.
 export function agentRows(runtime, options = {}) {
   const home = homeOf(runtime, options.home);
-  return detectAgents(runtime, { home }).map((entry) => {
-    const state = entry.found ? agentState(runtime, entry.agent, { home, cwd: home }) : { state: 'absent', detail: 'not installed' };
+  return detectAgents(runtime, { home, env: options.env }).map((entry) => {
+    const state = entry.found ? agentState(runtime, entry.agent, { home, cwd: home, env: options.env }) : { state: 'absent', detail: 'not installed' };
     const registered = state.state === 'ours' || state.state === 'present';
     return {
       tool: entry.agent.label,

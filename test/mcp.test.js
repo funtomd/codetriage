@@ -18,8 +18,8 @@ function call(message) {
   return handleLine(sampleSlice, JSON.stringify(message));
 }
 
-function report(args, slice = sampleSlice) {
-  return handleLine(slice, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'codetriage', arguments: args } }));
+function report(args, slice = sampleSlice, runtime = undefined) {
+  return handleLine(slice, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'codetriage', arguments: args } }), runtime);
 }
 
 function payloadOf(frame) {
@@ -245,6 +245,19 @@ test('a malformed line is -32700 and the next frame is still answered', async ()
 // The owner reported three symptoms on a live session: an absolute Windows path matched nothing,
 // `.` matched one file, and summary refused the argument outright. Every form below is a case of
 // that report, so each one is pinned here rather than in a happy-path.
+//
+// The platform arrives through the injected runtime, so every form of every platform is pinned on
+// one machine: the Windows spelling, the POSIX spelling, and a root reached through a symlink.
+
+const WINDOWS = { sep: '\\', platform: 'win32', homedir: () => 'C:/Users/me', realpath: (target) => target };
+const MACOS = {
+  sep: '/',
+  platform: 'darwin',
+  homedir: () => '/Users/me',
+  // /tmp is a symlink to /private/tmp on macOS
+  realpath: (target) => String(target).replace(/^\/tmp(?=\/|$)/, '/private/tmp'),
+};
+const LINUX = { sep: '/', platform: 'linux', homedir: () => '/home/user', realpath: (target) => target };
 
 const rooted = {
   ...sampleSlice,
@@ -257,38 +270,229 @@ const rooted = {
 };
 
 test('the root itself, an empty path and . all mean the whole repository', () => {
-  const bare = payloadOf(report({ report: 'files', n: 100 }, rooted));
+  const bare = payloadOf(report({ report: 'files', n: 100 }, rooted, WINDOWS));
   for (const path of ['E:/repo', 'e:\\repo\\', 'E:/repo/', '', '.', './']) {
-    const payload = payloadOf(report({ report: 'files', n: 100, path }, rooted));
+    const payload = payloadOf(report({ report: 'files', n: 100, path }, rooted, WINDOWS));
     assert.equal(payload.total, bare.total, `path ${JSON.stringify(path)} is the whole repository`);
     assert.deepEqual(payload.files.map((file) => file.path), bare.files.map((file) => file.path));
   }
 });
 
 test('one subtree answers the same whichever way its prefix is spelled', () => {
-  const expected = payloadOf(report({ report: 'files', n: 100, path: 'app' }, rooted));
+  const expected = payloadOf(report({ report: 'files', n: 100, path: 'app' }, rooted, WINDOWS));
   assert.equal(expected.total, 1, 'app holds one file, and app2/ is a sibling that the prefix does not match');
   assert.equal(expected.files[0].path, 'app/DesktopSidebar.vue');
   for (const path of ['app/', './app', 'app', 'E:/repo/app', 'E:\\repo\\app\\']) {
-    const payload = payloadOf(report({ report: 'files', n: 100, path }, rooted));
+    const payload = payloadOf(report({ report: 'files', n: 100, path }, rooted, WINDOWS));
     assert.equal(payload.total, 1, `path ${JSON.stringify(path)} is the same subtree`);
     assert.equal(payload.files[0].path, 'app/DesktopSidebar.vue');
   }
 });
 
+test('a POSIX absolute path, a ~ path and a path through a symlinked root reach the same prefix', () => {
+  const posix = { ...rooted, root: '/home/user/repo' };
+  const fromAbsolute = payloadOf(report({ report: 'summary', path: '/home/user/repo/src' }, posix, LINUX));
+  assert.equal(fromAbsolute.scope, 'src');
+  const fromRelative = payloadOf(report({ report: 'summary', path: 'src' }, posix, LINUX));
+  assert.deepEqual(fromAbsolute, fromRelative, 'the absolute POSIX form is the relative form');
+  assert.match(report({ report: 'summary', path: '/home/user/other' }, posix, LINUX).error.message, /outside the repository root/);
+
+  // A home under /home/user: ~ expands through the runtime's homedir, not through a guess.
+  const fromHome = payloadOf(report({ report: 'summary', path: '~/repo/src' }, posix, LINUX));
+  assert.deepEqual(fromHome, fromRelative, '~ expands through the injected homedir');
+  assert.match(report({ report: 'summary', path: '~/elsewhere' }, posix, LINUX).error.message, /outside the repository root/);
+
+  // macOS /tmp: the slice holds the real root, the person types the symlinked one, and the other
+  // way round. Both are the same subtree.
+  const mac = { ...rooted, root: '/private/tmp/repo' };
+  const throughSymlink = payloadOf(report({ report: 'summary', path: '/tmp/repo/src' }, mac, MACOS));
+  assert.equal(throughSymlink.scope, 'src');
+  assert.deepEqual(throughSymlink, payloadOf(report({ report: 'summary', path: 'src' }, mac, MACOS)));
+  const symlinkedRoot = { ...rooted, root: '/tmp/repo' };
+  const throughRealRoot = payloadOf(report({ report: 'summary', path: '/private/tmp/repo/src' }, symlinkedRoot, MACOS));
+  assert.equal(throughRealRoot.scope, 'src');
+  assert.deepEqual(throughRealRoot, payloadOf(report({ report: 'summary', path: 'src' }, symlinkedRoot, MACOS)));
+});
+
+test('a Windows drive path, a POSIX path and a symlinked root all resolve to one prefix', () => {
+  const file = 'app/DesktopSidebar.vue';
+  const withWindows = payloadOf(report({ report: 'file', path: `E:\\repo\\${file.replace(/\//g, '\\')}` }, rooted, WINDOWS));
+  assert.equal(withWindows.path, file);
+  const posix = { ...rooted, root: '/Users/me/repo' };
+  const withPosix = payloadOf(report({ report: 'file', path: `/Users/me/repo/${file}` }, posix, MACOS));
+  assert.equal(withPosix.path, file);
+  assert.deepEqual(withPosix.record, withWindows.record, 'one file, two platforms, the same record');
+  const mac = { ...rooted, root: '/private/tmp/repo' };
+  const withSymlink = payloadOf(report({ report: 'file', path: `/tmp/repo/${file}` }, mac, MACOS));
+  assert.equal(withSymlink.path, file, 'the record path is repository-relative POSIX, never the typed path');
+});
+
+test('no payload ever carries a backslash in a path', () => {
+  for (const runtime of [WINDOWS, LINUX, MACOS]) {
+    const slice = { ...rooted, root: runtime.platform === 'win32' ? 'E:/repo' : '/home/user/repo' };
+    const all = payloadOf(report({ report: 'all' }, slice, runtime));
+    assert.ok(all.rows.every((row) => !row.path.includes('\\')), `all rows stay POSIX on ${runtime.platform}`);
+    const files = payloadOf(report({ report: 'files', n: 100 }, slice, runtime));
+    assert.ok(files.files.every((row) => !row.path.includes('\\')), `ranked rows stay POSIX on ${runtime.platform}`);
+    const one = payloadOf(report({ report: 'file', path: 'app/DesktopSidebar.vue' }, slice, runtime));
+    assert.equal(one.path, 'app/DesktopSidebar.vue');
+  }
+});
+
+test('a relative prefix is never resolved against the server working directory', () => {
+  // The gate's scenario: a server running from /repo/packages/x, a root of /repo, and a relative
+  // `src` that also exists under the working directory. realpath would hand back
+  // /repo/packages/x/src, which starts with the root and would silently become packages/x/src.
+  const cwdRuntime = { ...LINUX, realpath: (target) => (String(target) === 'src' ? '/repo/packages/x/src' : target) };
+  const slice = { ...rooted, root: '/repo' };
+  const payload = payloadOf(report({ report: 'summary', path: 'src' }, slice, cwdRuntime));
+  assert.equal(payload.scope, 'src', 'the relative prefix stays what the client sent');
+  const files = payloadOf(report({ report: 'files', n: 100, path: 'src' }, slice, cwdRuntime));
+  assert.deepEqual(files.files.map((file) => file.path).sort(), ['src/a.ts', 'src/b.ts', 'src/c.py']);
+});
+
+test('a case-insensitive filesystem answers APP for app, and a case-sensitive one does not', () => {
+  const APP = payloadOf(report({ report: 'summary', path: 'APP' }, rooted, WINDOWS));
+  assert.equal(APP.scope, 'APP', 'the scope is what was asked for');
+  assert.equal(APP.files, 1, 'NTFS folds, so app/DesktopSidebar.vue is found');
+  const onMac = payloadOf(report({ report: 'summary', path: '/private/tmp/app' }, { ...rooted, root: '/private/tmp' }, MACOS));
+  assert.equal(onMac.files, 1, 'APFS folds too');
+  const onLinux = payloadOf(report({ report: 'summary', path: 'APP' }, { ...rooted, root: '/home/user/repo' }, LINUX));
+  assert.equal(onLinux.files, 0, 'ext4 does not fold, so the same request is honestly empty');
+});
+
+test('report=file folds case only when the filesystem itself does, and answers the canonical path', () => {
+  // A filesystem that answers the case-flipped twin and is the same file: NTFS, and macOS through
+  // the slice check, both fold. The payload names the slice's own spelling either way. Each scenario
+  // gets its own slice: the answer is cached on the slice object, as the server caches it per slice.
+  const windowsFold = { ...WINDOWS, exists: () => true, realpath: (target) => String(target).toLowerCase() };
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, { ...rooted }, windowsFold)).path, 'app/DesktopSidebar.vue');
+  const macFold = { ...MACOS, exists: () => true };
+  assert.equal(payloadOf(report({ report: 'file', path: '/private/tmp/APP/DesktopSidebar.vue' }, { ...rooted, root: '/private/tmp' }, macFold)).path, 'app/DesktopSidebar.vue');
+
+  // A filesystem that does not hold the flipped twin keeps today's behaviour exactly: a clear
+  // unknown with the closest paths, never a guess.
+  const strict = { ...LINUX, exists: () => false };
+  const frame = report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, { ...rooted }, strict);
+  assert.equal(frame.error.code, -32602);
+  assert.match(frame.error.message, /unknown file: APP\/DESKTOPSIDEBAR\.VUE/);
+  assert.ok(frame.error.data.closest.includes('app/DesktopSidebar.vue'), 'the closest list still offers the real spelling');
+});
+
+test('one case answer: a folding mount under linux folds in files, summary and file alike', () => {
+  // WSL `/mnt/c` is the case that made the two halves disagree: the platform says linux, the
+  // filesystem folds. Every report must read the filesystem's answer, not the platform's.
+  const wsl = { sep: '/', platform: 'linux', homedir: () => '/home/user', realpath: (target) => String(target).toLowerCase(), exists: () => true };
+  const slice = { ...rooted, root: '/mnt/c/repo' };
+  const files = payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, wsl));
+  assert.equal(files.total, 1, 'files finds the subtree through the mount');
+  assert.equal(files.files[0].path, 'app/DesktopSidebar.vue');
+  const summary = payloadOf(report({ report: 'summary', path: 'APP' }, slice, wsl));
+  assert.equal(summary.files, 1, 'summary counts the same subtree');
+  assert.equal(summary.scope, 'APP');
+  const one = payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, slice, wsl));
+  assert.equal(one.path, 'app/DesktopSidebar.vue', 'and file answers the same canonical path');
+  const pairs = payloadOf(report({ report: 'duplicates', path: 'SRC' }, slice, wsl));
+  assert.equal(pairs.total, 1, 'duplicates folds with the same answer');
+});
+
+test('one case answer: a case-sensitive mount under windows answers as ext4 would', () => {
+  // A Windows platform whose filesystem is nonetheless case-sensitive: only the exact spelling of
+  // the sampled file exists, so the flipped twin does not and nothing folds.
+  const real = 'E:/repo/src/b.ts';
+  const strict = {
+    sep: '\\',
+    platform: 'win32',
+    homedir: () => 'C:/Users/me',
+    realpath: (target) => target,
+    exists: (target) => String(target) === real,
+  };
+  const slice = { ...rooted };
+  assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, strict)).total, 0);
+  assert.equal(payloadOf(report({ report: 'summary', path: 'APP' }, slice, strict)).files, 0);
+  const frame = report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, slice, strict);
+  assert.equal(frame.error.code, -32602);
+  assert.match(frame.error.message, /unknown file/);
+});
+
+test('the case answer is asked of the filesystem once per slice', () => {
+  let existsCalls = 0;
+  const counting = {
+    ...LINUX,
+    exists: () => {
+      existsCalls += 1;
+      return false;
+    },
+  };
+  const slice = { ...rooted, root: '/repo' };
+  report({ report: 'files', n: 100, path: 'APP' }, slice, counting);
+  report({ report: 'summary', path: 'APP' }, slice, counting);
+  report({ report: 'duplicates', path: 'APP' }, slice, counting);
+  report({ report: 'file', path: 'APP/x.ts' }, slice, counting);
+  assert.equal(existsCalls, 1, 'a long-lived server probes once per slice');
+  // A different slice is a different question, so it is asked once again.
+  report({ report: 'file', path: 'APP/x.ts' }, { ...slice }, counting);
+  assert.equal(existsCalls, 2);
+});
+
+test('a sample that vanished after the slice was built falls back to the platform, not to "flat"', () => {
+  // The probe is lazy, so a checkout or a rename can remove the sampled file before the first call
+  // that carries a path. A missing original makes the missing twin meaningless: the answer must be
+  // the platform fallback, not a cached "does not fold" that would empty APP on NTFS for good.
+  const gone = { sep: '\\', platform: 'win32', homedir: () => 'C:/Users/me', realpath: (target) => target, exists: () => false };
+  const slice = { ...rooted };
+  assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, gone)).total, 1, 'win32 fallback still folds');
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, slice, gone)).path, 'app/DesktopSidebar.vue');
+});
+
+test('a first file with no letter does not force the platform fallback', () => {
+  const sampleable = {
+    ...rooted,
+    root: '/mnt/c/repo',
+    files: [
+      { path: '2024.10/1.2.ts', language: 'typescript', loc: 1, rloc: 1, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: false, dup_lines: 0 },
+      { path: 'app/DesktopSidebar.vue', language: 'vue', loc: 120, rloc: 100, complexity: 8, logic_complexity: 5, max_cx_per_fn: 3, long_method: 0, in_cycle: false, dup_lines: 4 },
+    ],
+  };
+  const wsl = { sep: '/', platform: 'linux', homedir: () => '/home/user', realpath: (target) => String(target).toLowerCase(), exists: () => true };
+  assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, sampleable, wsl)).total, 1, 'the second file is the sample when the first has no letter');
+});
+
+test('a case-insensitive match that is not unique is reported as a defect, not resolved', () => {
+  const twins = {
+    ...rooted,
+    files: [...rooted.files, { path: 'APP/DESKTOPSIDEBAR.VUE', language: 'vue', loc: 1, rloc: 1, complexity: 1, logic_complexity: 1, max_cx_per_fn: 1, long_method: 0, in_cycle: false, dup_lines: 0 }],
+  };
+  const folding = { ...WINDOWS, exists: () => true, realpath: (target) => String(target).toLowerCase() };
+  const frame = report({ report: 'file', path: 'App/DesktopSidebar.vue' }, twins, folding);
+  assert.equal(frame.error.code, -32603, 'two files that differ only by case cannot both exist on a folding filesystem');
+  assert.match(frame.error.message, /ambiguous path: App\/DesktopSidebar\.vue matches 2 files/);
+  assert.ok(frame.error.message.includes('app/DesktopSidebar.vue') && frame.error.message.includes('APP/DESKTOPSIDEBAR.VUE'));
+  // An exact spelling still answers exactly, whatever else the slice holds.
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, twins, folding)).path, 'APP/DESKTOPSIDEBAR.VUE');
+});
+
+test('a path that folds segments cannot pretend to be inside the repository', () => {
+  const outside = report({ report: 'files', path: 'app/../../escape' }, rooted, WINDOWS);
+  assert.equal(outside.error.code, -32602);
+  assert.match(outside.error.message, /outside the repository root/);
+  const inside = payloadOf(report({ report: 'files', n: 100, path: 'app/../src' }, rooted, WINDOWS));
+  assert.equal(inside.total, 3, 'app/../src collapses to src');
+});
+
 test('report=all and report=duplicates apply the same normaliser to their prefix', () => {
-  const all = payloadOf(report({ report: 'all', path: 'E:/repo/src' }, rooted));
+  const all = payloadOf(report({ report: 'all', path: 'E:/repo/src' }, rooted, WINDOWS));
   assert.equal(all.total, 3);
   assert.ok(all.rows.every((row) => row.path.startsWith('src/')));
-  const pairs = payloadOf(report({ report: 'duplicates', path: 'E:\\repo\\src\\' }, rooted));
+  const pairs = payloadOf(report({ report: 'duplicates', path: 'E:\\repo\\src\\' }, rooted, WINDOWS));
   assert.equal(pairs.total, 1);
   assert.deepEqual(pairs.pairs[0].a.path, 'src/a.ts');
 });
 
 test('report=file resolves an absolute or a root-prefixed path to the same record', () => {
-  const relative = payloadOf(report({ report: 'file', path: 'app/DesktopSidebar.vue' }, rooted));
+  const relative = payloadOf(report({ report: 'file', path: 'app/DesktopSidebar.vue' }, rooted, WINDOWS));
   for (const path of ['E:/repo/app/DesktopSidebar.vue', 'E:\\repo\\app\\DesktopSidebar.vue', './app/DesktopSidebar.vue', 'app/DesktopSidebar.vue/']) {
-    const payload = payloadOf(report({ report: 'file', path }, rooted));
+    const payload = payloadOf(report({ report: 'file', path }, rooted, WINDOWS));
     assert.equal(payload.path, 'app/DesktopSidebar.vue', `path ${path} names the same file`);
     assert.deepEqual(payload.record, relative.record);
     assert.deepEqual(payload.rank, relative.rank);
@@ -296,14 +500,14 @@ test('report=file resolves an absolute or a root-prefixed path to the same recor
 });
 
 test('report=summary accepts a path and says which subtree it counted', () => {
-  const whole = payloadOf(report({ report: 'summary' }, rooted));
+  const whole = payloadOf(report({ report: 'summary' }, rooted, WINDOWS));
   assert.equal(whole.scope, null, 'no path is the whole repository');
   assert.equal(whole.files, 5);
   for (const path of ['E:/repo', 'E:\\repo\\', '.']) {
-    const payload = payloadOf(report({ report: 'summary', path }, rooted));
+    const payload = payloadOf(report({ report: 'summary', path }, rooted, WINDOWS));
     assert.deepEqual(payload, whole, `summary with ${JSON.stringify(path)} is summary with no path`);
   }
-  const app = payloadOf(report({ report: 'summary', path: 'app' }, rooted));
+  const app = payloadOf(report({ report: 'summary', path: 'app' }, rooted, WINDOWS));
   assert.equal(app.scope, 'app');
   assert.equal(app.files, 1);
   assert.ok(app.files < whole.files);
@@ -311,13 +515,13 @@ test('report=summary accepts a path and says which subtree it counted', () => {
   assert.equal(app.loc, 120);
   assert.equal(app.unmeasured_files.loc, undefined, 'the file under the prefix has a measured loc');
   assert.deepEqual(app.analyzers, whole.analyzers, 'the analyzer table is the slice, not the subtree');
-  const absolute = payloadOf(report({ report: 'summary', path: 'E:/repo/app' }, rooted));
+  const absolute = payloadOf(report({ report: 'summary', path: 'E:/repo/app' }, rooted, WINDOWS));
   assert.deepEqual(absolute, app, 'an absolute subtree answers what the relative one answers');
 });
 
 test('a path outside the root is a usage error that names the root', () => {
   for (const path of ['E:/elsewhere/x', 'F:\\repo\\app', '/abs/path', '../outside']) {
-    const frame = report({ report: 'files', path }, rooted);
+    const frame = report({ report: 'files', path }, rooted, WINDOWS);
     assert.equal(frame.error.code, -32602, `path ${path} is refused`);
     assert.match(frame.error.message, /outside the repository root/);
     assert.ok(frame.error.message.includes('E:/repo'), `the message names the root: ${frame.error.message}`);
@@ -325,8 +529,8 @@ test('a path outside the root is a usage error that names the root', () => {
 });
 
 test('cycles still refuses a path, and metric is still refused outside files', () => {
-  assert.match(report({ report: 'cycles', path: 'src' }, rooted).error.message, /path does not apply/);
-  assert.match(report({ report: 'summary', metric: 'loc' }, rooted).error.message, /metric and n apply to report=files/);
+  assert.match(report({ report: 'cycles', path: 'src' }, rooted, WINDOWS).error.message, /path does not apply/);
+  assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric and n apply to report=files/);
 });
 
 test('the tool description names the path forms and the scope field', () => {

@@ -36,8 +36,9 @@ export async function run(options) {
 
   // The loader is handed over unstarted: only the first tools/call starts the analysis, so
   // every frame before it — initialize, notifications/initialized, tools/list — answers
-  // while nothing is running.
-  await serve(assemble, { input: options.input ?? process.stdin, output: stdout, onFirstAnswer: offer });
+  // while nothing is running. The runtime goes with it: the `path` argument is normalised
+  // against the real root, which needs realpath and the home directory.
+  await serve(assemble, { input: options.input ?? process.stdin, output: stdout, onFirstAnswer: offer, runtime });
   return 0;
 }
 

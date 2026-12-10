@@ -11,10 +11,12 @@ import { PassThrough } from 'node:stream';
 import { existsSync } from 'node:fs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { slice } from '../src/index.js';
 import { toNdjson } from '../src/core/serialise.js';
-import { handleLine, serve } from '../src/consumers/mcp.js';
+import { foldFor, handleLine, serve } from '../src/consumers/mcp.js';
+import { createRuntime } from '../src/core/runtime.js';
 
 const HOST_REPO = process.env.CODETRIAGE_HOST_REPO ?? 'E:/my-projects/kanji-flow';
 
@@ -77,6 +79,38 @@ test('the export size recorded in the tool description matches the real payload'
   assert.ok(description.includes(`${kilobytes}`) || description.includes(String(Math.round(kilobytes / 10) * 10)), `the description should name a size near ${kilobytes} KB`);
 }).skip = false;
 
+// The case probe on the machine this suite runs on: no fake runtime, a real file of the checkout.
+// The probe flips the last letter of the first slice path, so the test performs exactly that check
+// on the real filesystem and compares the two answers.
+test('the case probe answers for the real filesystem it runs on', (t) => {
+  const relative = 'package.json';
+  const root = createRuntime().resolve(fileURLToPath(new URL('..', import.meta.url)));
+  if (!existsSync(root) || !existsSync(join(root, relative))) {
+    t.skip(`this checkout is not at ${root}`);
+    return;
+  }
+  const runtime = createRuntime();
+  const flipped = join(root, `${relative.slice(0, -1)}N`);
+  const onDisk = existsSync(flipped);
+  const tiny = {
+    schema: 'metrics/v1',
+    root,
+    files: [{ path: relative, language: 'javascript', loc: 1, rloc: 1, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: false, dup_lines: 0 }],
+  };
+  assert.equal(foldFor(tiny, runtime), onDisk, `the probe and existsSync must agree (flipped: ${flipped})`);
+
+  // And the protocol follows the probe: a differently-cased path either answers the canonical path,
+  // or keeps today's loud unknown, but never another file's record.
+  const frame = handleLine(tiny, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'codetriage', arguments: { report: 'file', path: 'PACKAGE.JSON' } } }), runtime);
+  if (onDisk) {
+    assert.equal(frame.result.isError, false, JSON.stringify(frame.error));
+    assert.equal(JSON.parse(frame.result.content[0].text).path, relative, 'the payload carries the slice spelling');
+  } else {
+    assert.equal(frame.error.code, -32602);
+    assert.match(frame.error.message, /unknown file: PACKAGE\.JSON/);
+  }
+}).skip = false;
+
 // The five calls of the owner's bug report, over the real stdio frame path and a real repository:
 // the acceptance is a measurement, so it is taken on the frame path a client actually uses.
 test('the path forms answer over the real stdio frame path', async (t) => {
@@ -132,7 +166,7 @@ test('the path forms answer over the real stdio frame path', async (t) => {
   assert.ok(scoped.files > 0 && scoped.files < whole.files, `summary of app/ is smaller (${scoped.files} of ${whole.files})`);
 
   assert.equal(frames[outside].error.code, -32602);
-  assert.ok(frames[outside].error.message.includes(assembled.root.replace(/\\/g, '/')), `the message names the root: ${frames[outside].error.message}`);
+  assert.ok(frames[outside].error.message.replace(/\\/g, '/').includes(assembled.root.replace(/\\/g, '/')), `the message names the root: ${frames[outside].error.message}`);
 
   // report=file with both spellings of one real path
   const vue = (assembled.files ?? []).find((file) => file.path.endsWith('DesktopSidebar.vue'));
