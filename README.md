@@ -89,6 +89,35 @@ the tool and how (`report: "file"` for a named path, `summary` then `files` with
 never a number the tool did not return) — and opencode also gets the `/codetriage` slash command. Files
 a person wrote are never overwritten; an entry that differs is reported and left alone.
 
+### Talking to the agent
+
+Once the server is registered there is nothing to start: open the agent in the repository and ask in
+your own words. The skill carries the trigger phrases, so no special syntax is needed.
+
+| you want | say something like | the agent calls |
+|---|---|---|
+| where to start | "What should I refactor first in this repo?" | `summary`, then `files` with `n: 10` |
+| the most tangled places | "Which modules sit in import cycles?" | `cycles` |
+| what to extract | "Show the ten most duplicated files" | `files` with `metric: "dup_lines"` |
+| which function to split | "Which functions are the most complex?" | `files` with `metric: "max_cx_per_fn"` |
+| one file before touching it | "Is `src/services/srs.service.ts` worth splitting?" | `file` with that `path` |
+| check after an edit | "Did my change make `src/api/users.ts` more complex?" | `file`, or `codetriage slice` and a diff of `metrics.ndjson` |
+| the whole set, ranked yourself | "Give me every file record and I will rank it" | `all` |
+
+Two things worth knowing:
+
+- ask for a *file* and you get a verdict-shaped answer — score, rank position, cycle membership and
+  `measured` flags; ask for the *project* and you get the list to choose from;
+- the analysis always covers the directory the agent runs in. An agent opened on `packages/api` sees
+  that subtree only, and `path` narrows any report further.
+
+Numbers are never invented: the skill forbids guessing a score or a rank, and a field the analyzers did
+not measure comes back `null` with the reason listed in `summary` — `null` is "unknown", not zero.
+
+If an agent ignores the tool, say it once plainly: *"use the codetriage tool"*. In opencode the slash
+command does the same — `/codetriage what should I fix first` — and any client can call the tool by
+name with `report` set.
+
 The server speaks JSON-RPC 2.0 over stdio, one frame per line, MCP protocol `2025-06-18` (or
 `2026-07-28` if the client asks). The handshake answers immediately; the analysis runs once, on the
 first `tools/call`, against the directory the agent is working in. It is read-only and makes no network
