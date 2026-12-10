@@ -17,6 +17,7 @@ triage-*.html
 .cache/
 coverage/
 *.log
+.playwright-mcp/
 
 # os / editor
 .DS_Store
