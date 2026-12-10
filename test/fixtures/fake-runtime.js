@@ -19,6 +19,7 @@ export function makeRuntime(options = {}) {
   const where = options.where ?? false;
   const agentState = { ...(options.agents ?? {}) };
   const stat = options.stat ?? (() => ({ size: 1, directory: false, file: true }));
+  const execThrows = options.execThrows ?? (() => false);
   const calls = [];
   const OPENCODE_CONFIG = /[\\/]\.config[\\/]opencode[\\/]opencode\.jsonc$/;
   const opencodeConfigured = () => (agentState.opencode ?? 'absent') !== 'absent';
@@ -43,6 +44,9 @@ export function makeRuntime(options = {}) {
     mkdirp: () => {},
     execFile(file, args = []) {
       calls.push(`${file} ${args.join(' ')}`);
+      // A spawn that fails: the caller must survive a throwing command, as it must survive a CLI
+      // that exits non-zero.
+      if (execThrows(file, args)) throw new Error(`spawn ${file} ENOENT`);
       if (file === 'where' || file === 'which') {
         const wanted = typeof where === 'object' && where !== null ? Boolean(where[args[0]]) : where;
         const output = typeof where === 'string' ? where : `C:/bin/${args[0]}`;

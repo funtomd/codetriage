@@ -142,7 +142,7 @@ function isOurs(entry) {
 }
 
 // JSONC is legal in the file the CLI writes, so a commented-out entry must not read as present:
-// strip the comments that sit outside a string before matching. Presence is a grep, not a parse.
+// strip the comments that sit outside a string before the text is parsed.
 function stripComments(text) {
   let out = '';
   let inString = false;
@@ -176,6 +176,14 @@ function stripComments(text) {
   return out;
 }
 
+// A real entry nests objects and arrays an entry may carry (`env`, per-server options), so the
+// presence test walks the parsed `mcp` object for the key; only the key's existence counts.
+function hasServerEntry(node) {
+  if (!node || typeof node !== 'object') return false;
+  if (Object.prototype.hasOwnProperty.call(node, SERVER_NAME)) return true;
+  return Object.values(node).some((value) => hasServerEntry(value));
+}
+
 // The state of one agent: absent, ours, or different (with what it says), and whether the read
 // itself failed, which is never treated as "absent" — a failed read must not cause a write.
 export function agentState(runtime, agent, options = {}) {
@@ -193,9 +201,14 @@ export function agentState(runtime, agent, options = {}) {
       // EACCES, or a path that is a directory: a failed read is not a fact to write over.
       return { state: 'unknown', detail: `\`${file}\` could not be read` };
     }
-    const readable = stripComments(text);
-    const present = /"[^"]*"\s*:\s*\{[^}]*"command"/m.test(readable) && readable.includes(`"${SERVER_NAME}"`);
-    if (!present) return { state: 'absent', detail: 'not configured' };
+    let config;
+    try {
+      config = JSON.parse(stripComments(text));
+    } catch (error) {
+      // A file we cannot parse is not an empty file: answering absent would write over it.
+      return { state: 'unknown', detail: `\`${file}\` could not be parsed: ${error.message}` };
+    }
+    if (!hasServerEntry(config?.mcp)) return { state: 'absent', detail: 'not configured' };
     return { state: 'present', detail: `configured in ${file}; this CLI cannot read the entry back, so it was not touched` };
   }
 
