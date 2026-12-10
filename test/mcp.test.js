@@ -361,6 +361,37 @@ test('a case-insensitive filesystem answers APP for app, and a case-sensitive on
   assert.equal(onLinux.files, 0, 'ext4 does not fold, so the same request is honestly empty');
 });
 
+test('report=file folds case only when the filesystem itself does, and answers the canonical path', () => {
+  // A filesystem that answers the case-flipped twin and is the same file: NTFS, and macOS through
+  // the slice check, both fold. The payload names the slice's own spelling either way.
+  const windowsFold = { ...WINDOWS, exists: () => true, realpath: (target) => String(target).toLowerCase() };
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, rooted, windowsFold)).path, 'app/DesktopSidebar.vue');
+  const macFold = { ...MACOS, exists: () => true };
+  assert.equal(payloadOf(report({ report: 'file', path: '/private/tmp/APP/DesktopSidebar.vue' }, { ...rooted, root: '/private/tmp' }, macFold)).path, 'app/DesktopSidebar.vue');
+
+  // A filesystem that does not hold the flipped twin keeps today's behaviour exactly: a clear
+  // unknown with the closest paths, never a guess.
+  const strict = { ...LINUX, exists: () => false };
+  const frame = report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, rooted, strict);
+  assert.equal(frame.error.code, -32602);
+  assert.match(frame.error.message, /unknown file: APP\/DESKTOPSIDEBAR\.VUE/);
+  assert.ok(frame.error.data.closest.includes('app/DesktopSidebar.vue'), 'the closest list still offers the real spelling');
+});
+
+test('a case-insensitive match that is not unique is reported as a defect, not resolved', () => {
+  const twins = {
+    ...rooted,
+    files: [...rooted.files, { path: 'APP/DESKTOPSIDEBAR.VUE', language: 'vue', loc: 1, rloc: 1, complexity: 1, logic_complexity: 1, max_cx_per_fn: 1, long_method: 0, in_cycle: false, dup_lines: 0 }],
+  };
+  const folding = { ...WINDOWS, exists: () => true, realpath: (target) => String(target).toLowerCase() };
+  const frame = report({ report: 'file', path: 'App/DesktopSidebar.vue' }, twins, folding);
+  assert.equal(frame.error.code, -32603, 'two files that differ only by case cannot both exist on a folding filesystem');
+  assert.match(frame.error.message, /ambiguous path: App\/DesktopSidebar\.vue matches 2 files/);
+  assert.ok(frame.error.message.includes('app/DesktopSidebar.vue') && frame.error.message.includes('APP/DESKTOPSIDEBAR.VUE'));
+  // An exact spelling still answers exactly, whatever else the slice holds.
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, twins, folding)).path, 'APP/DESKTOPSIDEBAR.VUE');
+});
+
 test('a path that folds segments cannot pretend to be inside the repository', () => {
   const outside = report({ report: 'files', path: 'app/../../escape' }, rooted, WINDOWS);
   assert.equal(outside.error.code, -32602);

@@ -274,14 +274,64 @@ function duplicatesPayload(slice, params, runtime) {
   return { total: pairs.length, pairs };
 }
 
+// Whether the filesystem the slice lives on folds case. There is no platform guess and no probe
+// file: the sample is a path the slice already holds, one letter of it is case-flipped, and the
+// runtime answers both halves — does the flipped twin exist, and does it resolve to the same file.
+// A filesystem whose real path keeps the spelling it was given (macOS) cannot answer by equality, so
+// there the slice decides: a folding filesystem cannot hold both spellings of one path.
+function caseSample(slice) {
+  const root = typeof slice?.root === 'string' && slice.root !== '' ? posix(slice.root).replace(/\/+$/, '') : null;
+  const first = Array.isArray(slice?.files) ? slice.files.find((file) => typeof file?.path === 'string' && file.path !== '') : undefined;
+  if (root === null || !first) return null;
+  const relative = posix(first.path);
+  const letters = [...relative];
+  for (let index = letters.length - 1; index >= 0; index -= 1) {
+    const letter = letters[index];
+    if (!/[A-Za-z]/.test(letter)) continue;
+    const flipped = letters.map((char, at) => (at === index ? (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase()) : char)).join('');
+    return { relative, flippedRelative: flipped, absolute: `${root}/${relative}`, flippedAbsolute: `${root}/${flipped}` };
+  }
+  return null;
+}
+
+export function rootFoldsCase(slice, runtime) {
+  const sample = caseSample(slice);
+  if (sample === null || typeof runtime?.exists !== 'function') return false;
+  if (!runtime.exists(sample.flippedAbsolute)) return false; // a folding filesystem would hold it
+  const original = realpathOf(runtime, sample.absolute);
+  const twin = realpathOf(runtime, sample.flippedAbsolute);
+  if (original === null || twin === null) return false;
+  if (original === twin) return true; // the platform canonicalises case in its real path
+  const bothSpellings = (Array.isArray(slice?.files) ? slice.files : []).some(
+    (file) => typeof file?.path === 'string' && posix(file.path).toLowerCase() === sample.relative.toLowerCase() && posix(file.path) !== sample.relative,
+  );
+  return !bothSpellings;
+}
+
 // One file, answered from the slice that is already in memory: no analyzer runs here, the
 // ranking is a pure function over the same records the other tools read.
+//
+// The exact slice path wins on every filesystem. Only where the filesystem itself folds case is a
+// case-insensitive second pass allowed, and it must land on exactly one file: a folding filesystem
+// cannot hold two paths that differ only by case, so two matches there is a defect to report, never
+// a guess to make. The payload always carries the slice's own spelling, so a caller that asked in
+// another case learns the real one.
 function fileReport(slice, params, runtime) {
   const wanted = normalisePath(slice, params.path, runtime);
   if (wanted === '') throw invalidParams('path must be a non-empty repository-relative string');
   const files = Array.isArray(slice.files) ? slice.files : [];
-  const file = files.find((entry) => entry.path === wanted);
-  if (!file) throw unknownFile(wanted, files);
+  let file = files.find((entry) => entry.path === wanted) ?? null;
+  if (file === null && rootFoldsCase(slice, runtime)) {
+    const folded = files.filter((entry) => typeof entry?.path === 'string' && entry.path.toLowerCase() === wanted.toLowerCase());
+    if (folded.length > 1) {
+      throw Object.assign(
+        new Error(`ambiguous path: ${wanted} matches ${folded.length} files on a case-folding filesystem: ${folded.map((entry) => entry.path).join(', ')}`),
+        { rpcCode: -32603 },
+      );
+    }
+    file = folded[0] ?? null;
+  }
+  if (file === null) throw unknownFile(wanted, files);
 
   const ranking = rank({ schema: slice.schema, files });
   const position = ranking.files.findIndex((entry) => entry.path === file.path);
