@@ -86,6 +86,37 @@ function resultFrame(id, result) {
   return { jsonrpc: '2.0', id, result };
 }
 
+// Read a raw line just far enough to answer two questions the lazy path asks before it
+// has a slice: is this a call, and which request is the answer for.
+function wantsSlice(line) {
+  try {
+    const message = JSON.parse(line);
+    return message !== null && typeof message === 'object' && message.method === 'tools/call';
+  } catch {
+    return false;
+  }
+}
+
+function idOf(line) {
+  try {
+    const message = JSON.parse(line);
+    if (message !== null && typeof message === 'object' && 'id' in message) return message.id;
+  } catch {
+    // no id to address: answered with null, exactly as a parse error is
+  }
+  return null;
+}
+
+function methodOf(line) {
+  try {
+    const message = JSON.parse(line);
+    if (message !== null && typeof message === 'object' && typeof message.method === 'string') return message.method;
+  } catch {
+    // a frame we cannot read has no method; it is answered as a parse error
+  }
+  return null;
+}
+
 function pathMatches(filePath, prefix) {
   if (!prefix) return true;
   return filePath === prefix || filePath.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`) || filePath.startsWith(prefix);
@@ -274,13 +305,63 @@ export function handleLine(slice, line) {
   }
 }
 
-// Wire a slice to a pair of line streams. Resolves when input ends.
-export function serve(slice, { input, output }) {
+// Wire a slice — or a promise-returning loader for one — to a pair of line streams.
+// Resolves when input ends. A loader is what keeps the handshake free: initialize and
+// tools/list are answered without it, and only the first tools/call awaits it, once,
+// because the loader is memoized here for every later call. It is not preloaded: the
+// analysis is synchronous child-process work that freezes the loop for its whole run, so a
+// start after the handshake would still swallow the frames a client sends next.
+//
+// `onFirstAnswer` is the hook for that other synchronous work — the install offer and its
+// probes: it runs once, after the answer to the first frame that is not `initialize`, which
+// is where every client sends `tools/list`. Firing it after `initialize` itself would put
+// its synchronous 150 ms between the two handshake answers and hand it to `tools/list`.
+export function serve(source, { input, output, onFirstAnswer }) {
+  const lazy = typeof source === 'function';
+  let pending = null;
+  const loadSlice = () => {
+    pending ??= Promise.resolve().then(source);
+    return pending;
+  };
   let buffer = '';
   return new Promise((resolve) => {
+    let tail = Promise.resolve();
+    let announced = false;
+    const announce = (method) => {
+      if (announced || method === 'initialize' || typeof onFirstAnswer !== 'function') return;
+      announced = true;
+      try {
+        Promise.resolve(onFirstAnswer()).catch(() => {});
+      } catch {
+        // the hook is non-fatal by contract: a failure must not touch the stream
+      }
+    };
+    const write = (response, method) => {
+      if (response === null) return;
+      output.write(`${JSON.stringify(response)}\n`);
+      announce(method);
+    };
+    const answer = async (line) => {
+      const method = methodOf(line);
+      if (!lazy) {
+        write(handleLine(source, line), method);
+        return;
+      }
+      // tools/call is the only method that reads the slice; the rest are protocol-only.
+      if (!wantsSlice(line)) {
+        write(handleLine(null, line), method);
+        return;
+      }
+      try {
+        write(handleLine(await loadSlice(), line), method);
+      } catch (error) {
+        // The server stays alive: the failure is this call's answer, not the stream's end.
+        write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`), method);
+      }
+    };
     const emit = (line) => {
-      const response = handleLine(slice, line);
-      if (response !== null) output.write(`${JSON.stringify(response)}\n`);
+      // One answer at a time, so an awaited slice can never reorder two frames.
+      tail = tail.then(() => answer(line)).catch(() => {});
     };
     input.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
@@ -294,7 +375,7 @@ export function serve(slice, { input, output }) {
     const finish = () => {
       if (buffer.trim() !== '') emit(buffer);
       buffer = '';
-      resolve();
+      void tail.then(resolve, resolve);
     };
     input.on('end', finish);
     input.on('error', finish);
