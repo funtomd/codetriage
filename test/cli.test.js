@@ -113,3 +113,45 @@ test('parseArgs defaults path to ".", out to path and config to <path>/codetriag
   assert.equal(bare.path, '.');
   assert.equal(bare.out, '.');
 });
+
+test('setup takes --agents and an unknown id is E_USAGE naming the valid ones', async () => {
+  assert.deepEqual(parseArgs(['setup', '--agents', 'claude,codex']).agents, ['claude', 'codex']);
+  assert.equal(parseArgs(['setup']).agents, null, 'no flag means the question');
+
+  const stderr = sink();
+  const code = await run(['setup', '--agents', 'nope'], { stdout: sink(), stderr });
+  assert.equal(code, 2);
+  assert.match(stderr.text, /E_USAGE/);
+  assert.match(stderr.text, /unknown agent id: nope; the valid ids are opencode, claude, codex/);
+
+  const missing = sink();
+  assert.equal(await run(['setup', '--agents'], { stdout: sink(), stderr: missing }), 2);
+  assert.match(missing.text, /--agents flag needs a value/);
+});
+
+test('setup hands the parsed agent ids to the command', async () => {
+  let received = null;
+  const stdout = sink();
+  const code = await run(['setup', '--agents', 'claude'], {
+    stdout,
+    stderr: sink(),
+    loadCommand: async (name) => {
+      assert.equal(name, 'setup');
+      return {
+        default: async (context) => {
+          received = context;
+          return 0;
+        },
+      };
+    },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(received.agents, ['claude']);
+});
+
+test('--help names the agent flag and the valid ids', async () => {
+  const stdout = sink();
+  assert.equal(await run(['--help'], { stdout, stderr: sink() }), 0);
+  assert.match(stdout.text, /--agents/);
+  assert.match(stdout.text, /opencode, claude, codex/);
+});

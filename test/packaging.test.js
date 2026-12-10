@@ -33,6 +33,17 @@ test('the postinstall script is shipped in the package', () => {
   assert.ok(manifest.files.includes('scripts'), 'scripts/ is in files');
 });
 
+test('the skill and the opencode command ship with the package', () => {
+  assert.ok(manifest.files.includes('assets'), 'assets/ is in files');
+  const skill = readFileSync(path.join(root, 'assets/skills/codetriage/SKILL.md'), 'utf8');
+  assert.match(skill, /^---\r?\nname: codetriage\r?\ndescription: /, 'the skill carries its frontmatter');
+  assert.ok(skill.includes('report: "file"') && skill.includes('n: 10'), 'the skill says how to call the tool');
+
+  const command = readFileSync(path.join(root, 'assets/commands/codetriage.md'), 'utf8');
+  assert.match(command, /^---\r?\ndescription: /, 'the command carries a description');
+  assert.ok(command.includes('$ARGUMENTS'), 'the command takes the argument string');
+});
+
 test('the README dependency table has upstream links and no install command', () => {
   const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
   for (const url of ['github.com/sverweij/dependency-cruiser', 'github.com/kucherenko/jscpd', 'github.com/terryyin/lizard', 'www.python.org']) {
