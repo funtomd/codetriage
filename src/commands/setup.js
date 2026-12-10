@@ -13,7 +13,7 @@ export async function run(options = {}) {
   const platform = options.platform ?? process.platform;
   const root = options.path ?? '.';
   const consent = options.ask ?? ((question) => askYesNo(question, stdout));
-  await runInstaller({ runtime, platform, env, isTTY, stdout, ask: consent, root, managers: options.managers });
+  await runInstaller({ runtime, platform, env, isTTY, stdout, ask: consent, root, managers: options.managers, agents: true, home: options.home });
   return 0;
 }
 

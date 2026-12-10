@@ -1,0 +1,203 @@
+// Requirement 13: at install time, find the coding agents on the machine, print how each was
+// found, and register this package's MCP server in each agent's own global configuration —
+// idempotently, without ever overwriting an entry a person wrote. Every command goes through the
+// fake runtime, so no real configuration is touched.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  AGENTS,
+  SERVER_COMMAND,
+  agentRows,
+  agentState,
+  detectAgents,
+  installIntegrations,
+  integrationsSkipped,
+  registerAgents,
+  searchedPaths,
+} from '../src/integrations.js';
+import { makeRuntime } from './fixtures/fake-runtime.js';
+
+const HOME = 'C:/home';
+
+function sink() {
+  let text = '';
+  return { write(chunk) { text += chunk; return true; }, get text() { return text; } };
+}
+
+// The three config directories as the walk sees them, with optional per-agent presence.
+function runtimeFor({ path = {}, dirs = [], files = [], agents = {}, ...rest } = {}) {
+  const known = new Set([...dirs, ...files].map((entry) => entry.replace(/\\/g, '/')));
+  return makeRuntime({
+    where: path,
+    exists: (target) => known.has(String(target).replace(/\\/g, '/')),
+    agents,
+    ...rest,
+  });
+}
+
+const OPENCODE_CONFIG_FILE = `${HOME}/.config/opencode/opencode.jsonc`;
+
+test('each agent is found by PATH, by its config directory, or by both', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true, codex: true },
+    dirs: [`${HOME}/.config/opencode`, `${HOME}/.codex`, `${HOME}/.claude`],
+  });
+  const found = detectAgents(runtime, { home: HOME });
+  const byId = Object.fromEntries(found.map((entry) => [entry.agent.id, entry]));
+  assert.equal(byId.opencode.via, 'PATH and config directory');
+  assert.equal(byId.codex.via, 'PATH and config directory');
+  assert.equal(byId.claude.via, 'config directory');
+  assert.equal(byId.claude.found, true);
+});
+
+test('with nothing installed it names every path and command it searched', () => {
+  const runtime = runtimeFor({});
+  const searched = searchedPaths(runtime, { home: HOME });
+  assert.equal(searched.length, AGENTS.length);
+  for (const entry of searched) {
+    assert.ok(entry.command, `names the command for ${entry.label}`);
+    assert.match(entry.configDir.replace(/\\/g, '/'), /\.config\/opencode|\.claude|\.codex/);
+  }
+});
+
+test('one run registers every agent found, with the exact server command', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true, claude: true, codex: true },
+    agents: { opencode: 'absent', claude: 'absent', codex: 'absent' },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+
+  assert.equal(result.skipped, false);
+  assert.deepEqual(result.results.map((entry) => entry.action), ['registered', 'registered', 'registered']);
+  for (const agent of AGENTS) {
+    assert.ok(runtime.calls.some((call) => call.includes(`${agent.cli} mcp add codetriage`)), `${agent.id} was asked to add the server`);
+  }
+  assert.match(runtime.calls.find((call) => call.includes('opencode mcp add')), /npx -y @funtomd\/codetriage mcp$/);
+  for (const line of ['found via PATH', 'MCP tool registered: npx -y @funtomd/codetriage mcp']) {
+    assert.ok(stdout.text.includes(line), `the table says ${line}: ${stdout.text}`);
+  }
+});
+
+test('the second run reports already registered and calls nothing', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true, claude: true, codex: true },
+    agents: { opencode: 'ours', claude: 'ours', codex: 'ours' },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  assert.deepEqual(result.results.map((entry) => entry.action), ['already', 'already', 'already']);
+  assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'no write on an idempotent run');
+  assert.match(stdout.text, /already registered/);
+});
+
+test('an entry a person wrote is reported and left alone', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true, claude: true, codex: true },
+    agents: { opencode: 'absent', claude: 'different', codex: 'absent' },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const claude = result.results.find((entry) => entry.agent.id === 'claude');
+  assert.equal(claude.action, 'skipped');
+  assert.match(claude.detail, /expected `npx -y @funtomd\/codetriage mcp`, found `node \/home\/me\/mine\.js`/);
+  assert.ok(!runtime.calls.some((call) => call.startsWith('claude mcp add')), 'the hand-written entry is never overwritten');
+  assert.match(stdout.text, /left alone/);
+});
+
+test('a global config that cannot be read is unknown, so nothing is written and the run still returns', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const opencode = result.results.find((entry) => entry.agent.id === 'opencode');
+  assert.equal(opencode.action, 'skipped');
+  assert.match(opencode.detail, /could not be read/);
+  assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'a failed read never causes a write');
+  assert.match(stdout.text, /left alone/);
+});
+
+test('an entry commented out in the JSONC reads absent, while a live one reads present', () => {
+  const commented = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => '{\n  // "codetriage": { "type": "local", "command": ["npx", "-y", "@funtomd/codetriage", "mcp"] },\n  "mcp": { "servers": {} }\n}\n',
+  });
+  assert.equal(agentState(commented, AGENTS[0], { home: HOME }).state, 'absent');
+
+  const live = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => '{\n  "mcp": { "servers": { "codetriage": { "type": "local", "command": ["npx"] } } }\n}\n',
+  });
+  assert.equal(agentState(live, AGENTS[0], { home: HOME }).state, 'present');
+});
+
+test('a list command that fails while printing text is unknown, not absent', () => {
+  const runtime = runtimeFor({
+    path: { claude: true },
+    agents: { claude: 'absent' },
+    listRuns: { claude: { status: 1, stdout: 'Error: could not read the configuration file\n', stderr: '' } },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const claude = result.results.find((entry) => entry.agent.id === 'claude');
+  assert.equal(claude.action, 'skipped');
+  assert.match(claude.detail, /exited with 1/);
+  assert.ok(!runtime.calls.some((call) => call.includes('claude mcp add')), 'a failed list never causes a write');
+});
+
+test('with no agent found it prints the search and installs opencode by default', () => {
+  const runtime = runtimeFor({ agents: { opencode: 'absent' } });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  assert.ok(stdout.text.includes('no coding agent found on this machine'));
+  assert.ok(stdout.text.includes('opencode') && stdout.text.includes('.claude') && stdout.text.includes('.codex'));
+  assert.deepEqual(result.results.map((entry) => entry.agent.id), ['opencode'], 'opencode is the default, not a failure');
+});
+
+test('the skip switch, CI and the setup skip keep every configuration untouched', () => {
+  for (const env of [{ CODETRIAGE_SKIP_AGENTS: '1' }, { CI: 'true' }, { CODETRIAGE_SKIP_SETUP: '1' }]) {
+    const runtime = runtimeFor({ path: { opencode: true, claude: true, codex: true }, agents: { opencode: 'absent', claude: 'absent', codex: 'absent' } });
+    const stdout = sink();
+    const result = installIntegrations({ runtime, env, stdout, home: HOME });
+    assert.equal(result.skipped, true, JSON.stringify(env));
+    assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, JSON.stringify(env));
+    assert.match(stdout.text, /skipped/);
+    assert.equal(integrationsSkipped(env), true);
+  }
+  assert.equal(integrationsSkipped({}), false);
+});
+
+test('doctor answers, per agent, how it was found and whether the tool is registered', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true },
+    dirs: [`${HOME}/.config/opencode`, `${HOME}/.claude`],
+    agents: { opencode: 'ours', claude: 'absent' },
+  });
+  const rows = agentRows(runtime, { home: HOME });
+  assert.equal(rows.length, 3);
+  const opencode = rows.find((row) => row.tool === 'opencode');
+  assert.equal(opencode.present, true);
+  assert.match(opencode.provides, /found via PATH and config directory/);
+  const claude = rows.find((row) => row.tool === 'Claude Code');
+  assert.equal(claude.present, false);
+  assert.match(claude.provides, /found via config directory/);
+  assert.match(claude.remediation, /codetriage setup/);
+  const codex = rows.find((row) => row.tool === 'Codex');
+  assert.match(codex.provides, /not found/);
+});
+
+test('the server command keeps the project as the working directory', () => {
+  // No path argument and no cwd: the agent starts `npx … mcp` in the project it is working in, so
+  // slice artifacts land there and `report: "file"` paths resolve against that repository.
+  assert.deepEqual([...SERVER_COMMAND], ['npx', '-y', '@funtomd/codetriage', 'mcp']);
+  assert.ok(!SERVER_COMMAND.includes('.'));
+});
