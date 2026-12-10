@@ -35,8 +35,11 @@ const TERMS = {
   rloc: (file) => Math.min(1, num(file.rloc) / 400),
   dup_lines: (file) => (num(file.rloc) > 0 ? Math.min(1, num(file.dup_lines) / num(file.rloc)) : 0),
   in_cycle: (file) => (file.in_cycle === true ? 1 : 0),
-  max_cx_per_fn: (file) => Math.min(1, num(file.max_cx_per_fn) / 20),
-  logic_complexity: (file) => Math.min(1, num(file.logic_complexity) / 400),
+  // Divisors chosen so p95 of a real repository lands near 1.0; measured p95 across
+  // language-service, kanji-flow and codetriage: 11-28 CCN for max_cx_per_fn and 32-65
+  // for the cognitive sum (specs/codetriage-mvp/measurements/gate-spec-lizard-amendment.md).
+  max_cx_per_fn: (file) => Math.min(1, num(file.max_cx_per_fn) / 15),
+  logic_complexity: (file) => Math.min(1, num(file.logic_complexity) / 50),
   long_method: (file) => Math.min(1, num(file.long_method) / 5),
 };
 

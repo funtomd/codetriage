@@ -1,11 +1,12 @@
 // own/lizard: the complexity adapter. It discovers a Python interpreter, hands every
-// candidate to `python -m lizard -Ecognitive --csv` as an explicit path, and fills the
-// four complexity fields — `complexity` cyclomatic, `logic_complexity` cognitive,
-// `max_cx_per_fn` the highest cyclomatic count of one function. Absent interpreter is
-// `unavailable` with reason `interpreter-missing`, an interpreter without the module is
-// `unavailable` with `binary-missing`, and a CSV without the cognitive column is
-// `failed` with `bad-output`: `null` means unknown, never 0. A file whose extension no
-// lizard reader owns stays null with one warning.
+// candidate to `python -m lizard --csv` as an explicit path, and fills `complexity`
+// (cyclomatic, the sum of CCN), `logic_complexity` (cognitive, the sum of CogC),
+// `max_cx_per_fn` (the highest CCN of one function) and `long_method` (functions whose
+// NLOC is greater than 10). A lizard that does not report the cognitive column is not a
+// failure: the run asks for it once, and when the answer is no it measures the other
+// three fields and leaves `logic_complexity` null with one warning naming the version.
+// `null` means unknown, never 0. Absent interpreter is `interpreter-missing`, an
+// interpreter without the module is `binary-missing`, both `unavailable`.
 
 import { SUPPORTED_LANGUAGES } from '../../core/files.js';
 import { findPython, hasLizard } from '../../tools.js';
@@ -115,36 +116,77 @@ function chunks(items) {
   return groups;
 }
 
-// A CSV row that is there but carries fewer than twelve columns means the installed lizard
-// does not report the cognitive value this adapter reads. An empty output is not such a
-// case: a repo whose files hold no function legitimately prints nothing.
-function hasTwelveColumns(csv) {
+const COGNITIVE_PROBE_SOURCE = 'export function probe(x: number): number {\n  if (x) {\n    return 1;\n  }\n  return 0;\n}\n';
+
+function firstRow(csv) {
   for (const line of String(csv ?? '').split(/\r?\n/)) {
     if (line.trim() === '') continue;
-    return splitCsv(line).length >= 12;
+    return splitCsv(line);
   }
-  return true;
+  return null;
 }
 
-// lizard CSV is headerless: NLOC,CCN,token,PARAM,length,location,file,function,longname,start,end,CogC
-function accumulate(csv, keyOf, values) {
+// Does this lizard report the cognitive column? Asked once per run: an old lizard exits
+// non-zero on `-Ecognitive`, an even older one keeps eleven columns. Either answer is a
+// mode for this run, never a failure.
+function cognitiveSupported(runtime, interpreter, root, probePath) {
+  try {
+    runtime.writeText(probePath, COGNITIVE_PROBE_SOURCE);
+  } catch {
+    return false;
+  }
+  const result = runtime.execFile(
+    interpreter.file,
+    [...interpreter.prefix, '-m', 'lizard', '-Ecognitive', '--csv', probePath],
+    { cwd: root },
+  );
+  if (result.status !== 0) return false;
+  const row = firstRow(result.stdout);
+  return row !== null && row.length >= 12;
+}
+
+function lizardVersion(runtime, interpreter, root) {
+  try {
+    const result = runtime.execFile(interpreter.file, [...interpreter.prefix, '-m', 'lizard', '--version'], { cwd: root });
+    const first = String(result.stdout || result.stderr || '')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
+    return first ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
+// lizard CSV is headerless: NLOC,CCN,token,PARAM,length,location,file,function,longname,
+// start,end and — only with `-Ecognitive` — CogC. Without the cognitive column this reads
+// eleven fields and leaves `logic_complexity` alone, so it stays null.
+function accumulate(csv, keyOf, values, cognitive) {
+  const expected = cognitive ? 12 : 11;
+  let rows = 0;
+  let parsed = 0;
   for (const line of String(csv ?? '').split(/\r?\n/)) {
     if (line.trim() === '') continue;
+    rows += 1;
     const fields = splitCsv(line);
-    if (fields.length < 12) continue;
-    const target = values[keyOf(fields[6])];
-    if (!target) continue;
+    if (fields.length < expected) continue;
     const nloc = Number(fields[0]);
     const ccn = Number(fields[1]);
-    const cog = Number(fields[11]);
-    if (!Number.isFinite(nloc) || !Number.isFinite(ccn) || !Number.isFinite(cog)) continue;
-    // The contract's meaning (metrics-v1): `complexity` is cyclomatic, `logic_complexity` is
-    // cognitive, and `max_cx_per_fn` is the highest cyclomatic count of one function.
+    if (!Number.isFinite(nloc) || !Number.isFinite(ccn)) continue;
+    // A row of our format that belongs to no candidate (an excluded migrations file, a file
+    // the walk skipped) is still a row this adapter read.
+    parsed += 1;
+    const target = values[keyOf(fields[6])];
+    if (!target) continue;
     target.complexity += ccn;
-    target.logic_complexity += cog;
+    if (cognitive) {
+      const cog = Number(fields[11]);
+      if (Number.isFinite(cog)) target.logic_complexity += cog;
+    }
     target.max_cx_per_fn = Math.max(target.max_cx_per_fn, ccn);
     if (nloc > LONG_METHOD_NLOC) target.long_method += 1;
   }
+  return { rows, parsed };
 }
 
 export async function run(context) {
@@ -169,24 +211,30 @@ export async function run(context) {
     };
   }
 
-  // Every candidate handed to lizard is measured: a file with no functions is a
-  // measured zero, never null. A file no reader owns is not measured at all, which keeps
-  // its four fields null instead of a 0 that would read as "measured, no complexity".
-  const values = {};
-  const unmeasured = new Map();
-  const targets = [];
-  const alias = new Map(); // the path lizard will report -> our candidate path
-  const zero = () => ({ complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 });
-  const skip = (extension) => unmeasured.set(extension || '(no extension)', (unmeasured.get(extension || '(no extension)') ?? 0) + 1);
-
-  let tmp = null;
+  const tmp = runtime.mkdtemp('codetriage-lizard-');
   try {
+    const cognitive = cognitiveSupported(runtime, interpreter, root, runtime.join(tmp, 'probe.ts'));
+
+    // Every candidate handed to lizard is measured: a file with no functions is a
+    // measured zero, never null. When the cognitive column is missing, that field is null
+    // in every record instead of a zero that would claim a measurement.
+    const values = {};
+    const unmeasured = new Map();
+    const targets = [];
+    const alias = new Map(); // the posix path lizard will report -> our candidate path
+    const copyByBase = new Map(); // basename of the copy -> our candidate path
+    const matched = new Set();
+    const empty = () => (cognitive
+      ? { complexity: 0, logic_complexity: 0, max_cx_per_fn: 0, long_method: 0 }
+      : { complexity: 0, logic_complexity: null, max_cx_per_fn: 0, long_method: 0 });
+    const skip = (extension) => unmeasured.set(extension || '(no extension)', (unmeasured.get(extension || '(no extension)') ?? 0) + 1);
+
     let index = 0;
     for (const file of context.files) {
       if (COMPLEXITY_EXCLUDED_DIRS.has(topSegment(file))) continue;
       const extension = extensionOf(file);
       if (READABLE_AS_IS.has(extension)) {
-        values[file] = zero();
+        values[file] = empty();
         targets.push(file);
         continue;
       }
@@ -197,12 +245,14 @@ export async function run(context) {
       // No reader owns this extension: give the TypeScript reader a `.ts` copy and map
       // the report back, or leave the file unmeasured. Never a C-like number.
       try {
-        if (!tmp) tmp = runtime.mkdtemp('codetriage-lizard-');
         index += 1;
         const copy = runtime.join(tmp, `f${index}.ts`);
         runtime.writeText(copy, runtime.readText(runtime.join(root, file)));
-        alias.set(toPosix(copy), file);
-        values[file] = zero();
+        const posix = toPosix(copy);
+        alias.set(posix, file);
+        alias.set(posix.toLowerCase(), file);
+        copyByBase.set(`f${index}.ts`, file);
+        values[file] = empty();
         targets.push(copy);
       } catch {
         skip(extension);
@@ -210,50 +260,89 @@ export async function run(context) {
     }
 
     const rootPosix = toPosix(root).replace(/\/+$/, '');
-    const keyOf = (reported) => alias.get(toPosix(reported)) ?? normalise(reported, rootPosix);
+    // The copy path comes back from lizard in whatever shape it echoes: exact, a different
+    // case, a relative path, or under the temp directory. Match the exact path, then the
+    // case-folded one, then the copy's unique basename; anything recognisably ours that
+    // still does not match is counted, and the files it belongs to stay null.
+    const keyOf = (reported) => {
+      const posix = toPosix(reported);
+      const direct = alias.get(posix) ?? alias.get(posix.toLowerCase());
+      if (direct) {
+        matched.add(direct);
+        return direct;
+      }
+      const base = posix.slice(posix.lastIndexOf('/') + 1).toLowerCase();
+      const byBase = copyByBase.get(base);
+      if (byBase) {
+        matched.add(byBase);
+        return byBase;
+      }
+      return normalise(reported, rootPosix);
+    };
+
+    let rows = 0;
+    let parsed = 0;
     for (const chunk of chunks(targets)) {
-      const result = runtime.execFile(
-        interpreter.file,
-        [...interpreter.prefix, '-m', 'lizard', '-Ecognitive', '--csv', ...chunk],
-        { cwd: root },
-      );
+      const args = [...interpreter.prefix, '-m', 'lizard'];
+      if (cognitive) args.push('-Ecognitive');
+      args.push('--csv', ...chunk);
+      const result = runtime.execFile(interpreter.file, args, { cwd: root });
       if (result.status !== 0) {
-        if (/No module named .?lizard|ENOENT|not recognized/i.test(result.stderr || '')) {
+        // ENOENT means the interpreter vanished between the probe and now; that is the
+        // same condition as finding none at the start, not a missing module.
+        if (/ENOENT|cannot find the file|not recognized/i.test(result.stderr || '')) {
+          return { status: 'unavailable', reason: 'interpreter-missing', values: {}, warnings: [`${id}: the Python interpreter disappeared during the run`] };
+        }
+        if (/No module named .?lizard/i.test(result.stderr || '')) {
           return { status: 'unavailable', reason: 'binary-missing', values: {}, warnings: [`${id}: the lizard module is not available`] };
         }
         return { status: 'failed', reason: 'exit-nonzero', values: {}, warnings: [`${id}: lizard exited with status ${result.status}`] };
       }
-      // A CSV that does not carry the twelve columns (an older lizard without the cognitive
-      // column) is not the format this adapter reads: fail loudly rather than count zeros.
-      if (!hasTwelveColumns(result.stdout)) {
-        return {
-          status: 'failed',
-          reason: 'bad-output',
-          values: {},
-          warnings: [`${id}: lizard reported a CSV without the cognitive column; the four complexity fields stay null`],
-        };
-      }
-      accumulate(result.stdout, keyOf, values);
+      const counted = accumulate(result.stdout, keyOf, values, cognitive);
+      rows += counted.rows;
+      parsed += counted.parsed;
     }
+
+    // Rows were reported but none of them matched a candidate: the report is not the
+    // format this adapter reads. An empty report is not such a case.
+    if (rows > 0 && parsed === 0) {
+      return {
+        status: 'failed',
+        reason: 'bad-output',
+        values: {},
+        warnings: [`${id}: the lizard report carried no row this adapter could read; the complexity fields stay null`],
+      };
+    }
+
+    // A copy that produced no matched row keeps no value at all: an unmatched row and a
+    // file with no function cannot be told apart after the fact, and null is the safe
+    // answer where a zero would claim a measurement.
+    const unmatched = [...copyByBase.values()].filter((file) => !matched.has(file));
+    for (const file of unmatched) delete values[file];
+
+    const warnings = [];
+    if (!cognitive) {
+      warnings.push(`${id}: lizard ${lizardVersion(runtime, interpreter, root)} does not report cognitive complexity (-Ecognitive); complexity, max_cx_per_fn and long_method are measured and logic_complexity stays null`);
+    }
+    if (unmatched.length > 0) {
+      const subject = unmatched.length === 1 ? '1 copied file' : `${unmatched.length} copied files`;
+      warnings.push(`${id}: ${subject} could not be matched back to a source path; those files stay null`);
+    }
+    if (unmeasured.size > 0) {
+      const total = [...unmeasured.values()].reduce((sum, count) => sum + count, 0);
+      const extensions = [...unmeasured.keys()].join(', ');
+      const subject = total === 1 ? '1 file was' : `${total} files were`;
+      warnings.push(`${id}: ${subject} not measured (no lizard reader for ${extensions}); complexity is unknown, never zero`);
+    }
+
+    return { status: 'ok', reason: null, values, warnings };
   } finally {
-    if (tmp) {
-      try {
-        runtime.remove(tmp);
-      } catch {
-        // a temp directory that will not remove is not worth failing the run over
-      }
+    try {
+      runtime.remove(tmp);
+    } catch {
+      // a temp directory that will not remove is not worth failing the run over
     }
   }
-
-  const warnings = [];
-  if (unmeasured.size > 0) {
-    const total = [...unmeasured.values()].reduce((sum, count) => sum + count, 0);
-    const extensions = [...unmeasured.keys()].join(', ');
-    const subject = total === 1 ? '1 file was' : `${total} files were`;
-    warnings.push(`${id}: ${subject} not measured (no lizard reader for ${extensions}); complexity is unknown, never zero`);
-  }
-
-  return { status: 'ok', reason: null, values, warnings };
 }
 
 const analyzer = { id, provides, requires, supports, run };
