@@ -86,6 +86,38 @@ function resultFrame(id, result) {
   return { jsonrpc: '2.0', id, result };
 }
 
+// Read a raw line just far enough to answer two questions the lazy path asks before it
+// has a slice: is this a call, and which request is the answer for.
+function wantsSlice(line) {
+  try {
+    const message = JSON.parse(line);
+    return message !== null && typeof message === 'object' && message.method === 'tools/call';
+  } catch {
+    return false;
+  }
+}
+
+// The two frames that end the handshake. The analysis may start once one of them arrived:
+// before that it would block the very answer it must not delay.
+function completesHandshake(line) {
+  try {
+    const message = JSON.parse(line);
+    return message !== null && typeof message === 'object' && (message.method === 'tools/list' || message.method === 'notifications/initialized');
+  } catch {
+    return false;
+  }
+}
+
+function idOf(line) {
+  try {
+    const message = JSON.parse(line);
+    if (message !== null && typeof message === 'object' && 'id' in message) return message.id;
+  } catch {
+    // no id to address: answered with null, exactly as a parse error is
+  }
+  return null;
+}
+
 function pathMatches(filePath, prefix) {
   if (!prefix) return true;
   return filePath === prefix || filePath.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`) || filePath.startsWith(prefix);
@@ -274,13 +306,55 @@ export function handleLine(slice, line) {
   }
 }
 
-// Wire a slice to a pair of line streams. Resolves when input ends.
-export function serve(slice, { input, output }) {
+// Wire a slice — or a promise-returning loader for one — to a pair of line streams.
+// Resolves when input ends. A loader is what keeps the handshake free: initialize and
+// tools/list are answered without it, and only tools/call awaits it, once, because the
+// loader is memoized here for every later call.
+export function serve(source, { input, output }) {
+  const lazy = typeof source === 'function';
+  let pending = null;
+  let started = false;
+  const loadSlice = () => {
+    pending ??= Promise.resolve().then(source);
+    return pending;
+  };
+  // The analysis is synchronous child-process work (it blocks the loop for seconds), so it is
+  // started only after the handshake is answered, and one macrotask later, so the frames that
+  // arrived with it are answered first.
+  const startAnalysis = () => {
+    if (!lazy || started) return;
+    started = true;
+    setImmediate(() => {
+      loadSlice().catch(() => {});
+    });
+  };
   let buffer = '';
   return new Promise((resolve) => {
-    const emit = (line) => {
-      const response = handleLine(slice, line);
+    let tail = Promise.resolve();
+    const write = (response) => {
       if (response !== null) output.write(`${JSON.stringify(response)}\n`);
+    };
+    const answer = async (line) => {
+      if (!lazy) {
+        write(handleLine(source, line));
+        return;
+      }
+      // tools/call is the only method that reads the slice; the rest are protocol-only.
+      if (!wantsSlice(line)) {
+        write(handleLine(null, line));
+        if (completesHandshake(line)) startAnalysis();
+        return;
+      }
+      try {
+        write(handleLine(await loadSlice(), line));
+      } catch (error) {
+        // The server stays alive: the failure is this call's answer, not the stream's end.
+        write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`));
+      }
+    };
+    const emit = (line) => {
+      // One answer at a time, so an awaited slice can never reorder two frames.
+      tail = tail.then(() => answer(line)).catch(() => {});
     };
     input.on('data', (chunk) => {
       buffer += chunk.toString('utf8');
@@ -294,7 +368,7 @@ export function serve(slice, { input, output }) {
     const finish = () => {
       if (buffer.trim() !== '') emit(buffer);
       buffer = '';
-      resolve();
+      void tail.then(resolve, resolve);
     };
     input.on('end', finish);
     input.on('error', finish);
