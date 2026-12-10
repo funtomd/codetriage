@@ -57,16 +57,39 @@ export function makeRuntime(options = {}) {
         return { status, stdout: status === 0 ? 'Python 3' : '', stderr: status === 0 ? '' : 'not found' };
       }
       if (args.includes('lizard') && args.includes('--version')) {
-        return { status: lizardState ? 0 : 1, stdout: lizardState ? 'lizard 1' : '', stderr: lizardState ? '' : 'No module named lizard' };
+        return {
+          status: lizardState ? 0 : 1,
+          stdout: lizardState ? (options.lizardVersion ?? '1.26.1') : '',
+          stderr: lizardState ? '' : 'No module named lizard',
+        };
       }
-      if (args.includes('-Ecognitive')) {
+      if (args.includes('lizard') && args.includes('--csv')) {
+        // The cognitive probe is one small file; it answers the mode for the whole run, so
+        // `cognitive: false` simulates an old lizard for both the probe and the main call.
+        const last = args[args.length - 1];
+        if (String(last).endsWith('probe.ts')) {
+          const row = '1,1,10,1,1,"probe@1-1@probe.ts","probe.ts","probe","probe( x )",1,1,0';
+          const old = '1,1,10,1,1,"probe@1-1@probe.ts","probe.ts","probe","probe( x )",1,1';
+          return { status: 0, stdout: options.cognitive === false ? old : row, stderr: '' };
+        }
         if (typeof options.lizardRun === 'function') {
           const custom = options.lizardRun(args);
           if (custom) return { status: custom.status ?? 0, stdout: custom.stdout ?? '', stderr: custom.stderr ?? '' };
         }
-        const languageIndex = args.indexOf('-l');
-        const language = languageIndex === -1 ? null : args[languageIndex + 1];
-        const run = (language === null ? lizardRuns.all : lizardRuns[language]) ?? { status: 0, stdout: '', stderr: '' };
+        const run = lizardRuns.all ?? { status: 0, stdout: '', stderr: '' };
+        if (options.cognitive === false && run.stdout) {
+          // The old lizard also omits the twelfth column from the main report.
+          const trimmed = String(run.stdout)
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => {
+              const fields = line.split(',');
+              return fields.slice(0, 11).join(',');
+            })
+            .join('\n');
+          return { status: run.status ?? 0, stdout: trimmed, stderr: run.stderr ?? '' };
+        }
         return { status: run.status ?? 0, stdout: run.stdout ?? '', stderr: run.stderr ?? '' };
       }
       return { status: 0, stdout: '', stderr: '' };
