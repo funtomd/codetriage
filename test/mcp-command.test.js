@@ -1,9 +1,8 @@
-// The mcp command's startup order, which is what makes the server look alive: initialize is
-// answered before any analysis runs, tools/list completes the handshake and only then does the
-// slice start assembling, the first tools/call waits for it and each later one reads the cached
-// answer, a failed analysis answers that call with an error instead of killing the stream, and
-// the install offer is not on the handshake's path. Driven over the real frame path with
-// in-memory streams.
+// The mcp command's startup order, which is what makes the server look alive: initialize, the
+// initialized notification and tools/list are all answered before any analysis runs, the first
+// tools/call starts it and waits, each later call reads the cached answer, a failed analysis
+// answers that call with an error instead of killing the stream, and the install offer is not on
+// the handshake's path. Driven over the real frame path with in-memory streams.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +49,7 @@ function command(streams, assemble) {
   });
 }
 
-test('initialize and tools/list answer before the slice is even started', async () => {
+test('initialize, the initialized notification and tools/list all answer before the slice starts', async () => {
   const streams = harness();
   let release;
   const gate = new Promise((resolve) => {
@@ -66,13 +65,13 @@ test('initialize and tools/list answer before the slice is even started', async 
   await tick();
   assert.equal(streams.frames.length, 1);
   assert.equal(streams.frames[0].result.serverInfo.name, 'codetriage');
-  assert.equal(calls, 0, 'initialize is answered without touching the analysis');
 
+  streams.input.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
   streams.input.write(frame(2, 'tools/list'));
   await tick();
-  assert.equal(streams.frames.length, 2, 'tools/list is answered before the slice exists');
+  assert.equal(streams.frames.length, 2, 'tools/list answers the round after initialize');
   assert.equal(streams.frames[1].result.tools.length, 1);
-  assert.equal(calls, 1, 'the analysis starts once the handshake is answered, not before');
+  assert.equal(calls, 0, 'nothing runs until a call asks for the slice: the analysis blocks the loop');
 
   release();
   streams.input.end();
@@ -95,6 +94,7 @@ test('the first tools/call waits for the slice and answers the same payload as a
   streams.input.write(call(2, { report: 'summary' }));
   await tick();
   assert.equal(streams.frames.length, 1, 'the call is held, and the handshake already answered');
+  assert.equal(calls, 1, 'the call is what starts the analysis');
 
   release();
   await tick();

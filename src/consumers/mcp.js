@@ -97,17 +97,6 @@ function wantsSlice(line) {
   }
 }
 
-// The two frames that end the handshake. The analysis may start once one of them arrived:
-// before that it would block the very answer it must not delay.
-function completesHandshake(line) {
-  try {
-    const message = JSON.parse(line);
-    return message !== null && typeof message === 'object' && (message.method === 'tools/list' || message.method === 'notifications/initialized');
-  } catch {
-    return false;
-  }
-}
-
 function idOf(line) {
   try {
     const message = JSON.parse(line);
@@ -308,25 +297,16 @@ export function handleLine(slice, line) {
 
 // Wire a slice — or a promise-returning loader for one — to a pair of line streams.
 // Resolves when input ends. A loader is what keeps the handshake free: initialize and
-// tools/list are answered without it, and only tools/call awaits it, once, because the
-// loader is memoized here for every later call.
+// tools/list are answered without it, and only the first tools/call awaits it, once,
+// because the loader is memoized here for every later call. It is not preloaded: the
+// analysis is synchronous child-process work that freezes the loop for its whole run, so a
+// start after the handshake would still swallow the frames a client sends next.
 export function serve(source, { input, output }) {
   const lazy = typeof source === 'function';
   let pending = null;
-  let started = false;
   const loadSlice = () => {
     pending ??= Promise.resolve().then(source);
     return pending;
-  };
-  // The analysis is synchronous child-process work (it blocks the loop for seconds), so it is
-  // started only after the handshake is answered, and one macrotask later, so the frames that
-  // arrived with it are answered first.
-  const startAnalysis = () => {
-    if (!lazy || started) return;
-    started = true;
-    setImmediate(() => {
-      loadSlice().catch(() => {});
-    });
   };
   let buffer = '';
   return new Promise((resolve) => {
@@ -342,7 +322,6 @@ export function serve(source, { input, output }) {
       // tools/call is the only method that reads the slice; the rest are protocol-only.
       if (!wantsSlice(line)) {
         write(handleLine(null, line));
-        if (completesHandshake(line)) startAnalysis();
         return;
       }
       try {

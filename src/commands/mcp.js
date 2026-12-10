@@ -4,8 +4,8 @@
 //
 // The handshake never waits for the analysis: a client gives up in a second or two,
 // and a slice of a real repository takes ten — and the analysis blocks the loop while it
-// runs, so it is started after the handshake (by the consumer) rather than here. The
-// install offer is deferred for the same reason, because its probes are synchronous.
+// runs, so it is started by the first tools/call, never earlier. The install offer is
+// deferred for the same reason, because its probes are synchronous.
 
 import { createRuntime } from '../core/runtime.js';
 import { slice as coreSlice } from '../core/slice.js';
@@ -39,8 +39,9 @@ export async function run(options) {
 
   const assemble = options.assemble ?? (() => coreSlice(runtime, target, { config: options.config, analyzers: builtinAnalyzers }));
 
-  // The loader is handed over unstarted: serve starts it once the handshake is answered, and
-  // the first tools/call is the only frame that awaits it.
+  // The loader is handed over unstarted: only the first tools/call starts the analysis, so
+  // every frame before it — initialize, notifications/initialized, tools/list — answers
+  // while nothing is running.
   await serve(assemble, { input: options.input ?? process.stdin, output: stdout });
   return 0;
 }
