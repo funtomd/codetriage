@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 import { slice } from '../src/index.js';
 import { toNdjson } from '../src/core/serialise.js';
-import { handleLine, rootFoldsCase, serve } from '../src/consumers/mcp.js';
+import { foldFor, handleLine, serve } from '../src/consumers/mcp.js';
 import { createRuntime } from '../src/core/runtime.js';
 
 const HOST_REPO = process.env.CODETRIAGE_HOST_REPO ?? 'E:/my-projects/kanji-flow';
@@ -84,7 +84,7 @@ test('the export size recorded in the tool description matches the real payload'
 // on the real filesystem and compares the two answers.
 test('the case probe answers for the real filesystem it runs on', (t) => {
   const relative = 'package.json';
-  const root = createRuntime().resolve(new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+  const root = createRuntime().resolve(fileURLToPath(new URL('..', import.meta.url)));
   if (!existsSync(root) || !existsSync(join(root, relative))) {
     t.skip(`this checkout is not at ${root}`);
     return;
@@ -97,7 +97,7 @@ test('the case probe answers for the real filesystem it runs on', (t) => {
     root,
     files: [{ path: relative, language: 'javascript', loc: 1, rloc: 1, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: false, dup_lines: 0 }],
   };
-  assert.equal(rootFoldsCase(tiny, runtime), onDisk, `the probe and existsSync must agree (flipped: ${flipped})`);
+  assert.equal(foldFor(tiny, runtime), onDisk, `the probe and existsSync must agree (flipped: ${flipped})`);
 
   // And the protocol follows the probe: a differently-cased path either answers the canonical path,
   // or keeps today's loud unknown, but never another file's record.

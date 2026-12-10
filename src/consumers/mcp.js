@@ -135,15 +135,65 @@ function realpathOf(runtime, value) {
   }
 }
 
-// A case-insensitive filesystem needs a case-insensitive comparison: NTFS is one, APFS is by
-// default, ext4 is not. The platform is the one fact, read through the runtime so a test can
-// model either.
-function foldsCase(runtime) {
+// --- one case answer for the whole server ---------------------------------------------------
+// Case folding is a property of the filesystem, not of the platform: a case-insensitive mount under
+// Linux (WSL `/mnt/c`) folds, and a case-sensitive one on a Mac can refuse. So it is asked, once per
+// slice, and every report that decides case reads the same answer.
+//
+// The sample is a path the slice already holds — one letter of it is case-flipped and the runtime
+// answers both halves: does the flipped twin exist, and does it resolve to the same file. No probe
+// file is written and no platform is guessed; the platform is only the fallback when the slice
+// carries no file to sample from. The answer is cached on the slice object, which is immutable, so a
+// long-lived server probes once and a sample that existed when the slice was built cannot vanish
+// underneath it.
+const caseAnswers = new WeakMap();
+
+function caseSample(slice) {
+  const root = typeof slice?.root === 'string' && slice.root !== '' ? posix(slice.root).replace(/\/+$/, '') : null;
+  const first = Array.isArray(slice?.files) ? slice.files.find((file) => typeof file?.path === 'string' && file.path !== '') : undefined;
+  if (root === null || !first) return null;
+  const relative = posix(first.path);
+  const letters = [...relative];
+  for (let index = letters.length - 1; index >= 0; index -= 1) {
+    const letter = letters[index];
+    if (!/[A-Za-z]/.test(letter)) continue;
+    const flipped = letters.map((char, at) => (at === index ? (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase()) : char)).join('');
+    return { relative, flippedRelative: flipped, absolute: `${root}/${relative}`, flippedAbsolute: `${root}/${flipped}` };
+  }
+  return null;
+}
+
+// true / false when the filesystem answered, null when there is nothing to ask with.
+function probeFoldsCase(slice, runtime) {
+  const sample = caseSample(slice);
+  if (sample === null || typeof runtime?.exists !== 'function') return null;
+  if (!runtime.exists(sample.flippedAbsolute)) return false; // a folding filesystem would hold it
+  const original = realpathOf(runtime, sample.absolute);
+  const twin = realpathOf(runtime, sample.flippedAbsolute);
+  if (original === null || twin === null) return false;
+  if (original === twin) return true; // the platform canonicalises case in its real path
+  const bothSpellings = (Array.isArray(slice?.files) ? slice.files : []).some(
+    (file) => typeof file?.path === 'string' && posix(file.path).toLowerCase() === sample.relative.toLowerCase() && posix(file.path) !== sample.relative,
+  );
+  return !bothSpellings;
+}
+
+function platformFoldsCase(runtime) {
   const platform = runtime?.platform ?? process.platform;
   return platform === 'win32' || platform === 'darwin';
 }
 
-const foldFor = (runtime) => (foldsCase(runtime) ? (text) => text.toLowerCase() : (text) => text);
+// The one answer. Every case decision in this module goes through it — the root comparison, the
+// prefix match of files/summary/duplicates, and report=file — so the reports cannot disagree.
+export function foldFor(slice, runtime) {
+  const key = slice !== null && typeof slice === 'object' ? slice : null;
+  if (key !== null && caseAnswers.has(key)) return caseAnswers.get(key);
+  const answer = probeFoldsCase(key, runtime) ?? platformFoldsCase(runtime);
+  if (key !== null) caseAnswers.set(key, answer);
+  return answer;
+}
+
+const folderFor = (slice, runtime) => (foldFor(slice, runtime) ? (text) => String(text).toLowerCase() : (text) => String(text));
 
 // One normaliser for every report that reads `path`. An absolute Windows path, an absolute POSIX
 // path, a path that already starts with the server root, backslashes, a leading `./` and a
@@ -168,7 +218,7 @@ function normalisePath(slice, value, runtime) {
     path = posix(`${posix(home).replace(/\/+$/, '')}${path.slice(1)}`);
   }
 
-  const fold = foldFor(runtime);
+  const fold = folderFor(slice, runtime);
   const roots = [];
   const addRoot = (candidate) => {
     if (typeof candidate !== 'string' || candidate === '') return;
@@ -225,11 +275,11 @@ function outsideRoot(value, root) {
 }
 
 // A prefix holds the file itself and everything under it: `app` never matches `app2/x.ts`. The
-// comparison folds case on a case-insensitive filesystem, so `APP` finds `app/x.ts` on macOS and
-// Windows and stays a miss on Linux.
-function underPrefix(filePath, prefix, runtime) {
+// comparison reads the one case answer of the slice, so files, summary, duplicates and report=file
+// cannot disagree about what folds.
+function underPrefix(slice, filePath, prefix, runtime) {
   if (prefix === '') return true;
-  const fold = foldFor(runtime);
+  const fold = folderFor(slice, runtime);
   const candidate = fold(filePath);
   const wanted = fold(prefix);
   return candidate === wanted || candidate.startsWith(`${wanted}/`);
@@ -242,7 +292,7 @@ function worstFiles(slice, params, runtime) {
   if (!Number.isInteger(n) || n < 1 || n > 1000) throw invalidParams(`n must be an integer in 1..1000, got ${n}`);
   const prefix = normalisePath(slice, params.path, runtime);
 
-  const files = (slice.files ?? []).filter((file) => underPrefix(file.path, prefix, runtime));
+  const files = (slice.files ?? []).filter((file) => underPrefix(slice, file.path, prefix, runtime));
   const working = { schema: slice.schema, files };
   const ranked = metric === 'score' ? rank(working, { limit: n }) : rank(working, { metric, limit: n });
 
@@ -264,7 +314,7 @@ function cyclesPayload(slice) {
 function duplicatesPayload(slice, params, runtime) {
   const prefix = normalisePath(slice, params.path, runtime);
   const pairs = (slice.clones ?? [])
-    .filter((clone) => prefix === '' || underPrefix(clone.a.path, prefix, runtime) || underPrefix(clone.b.path, prefix, runtime))
+    .filter((clone) => prefix === '' || underPrefix(slice, clone.a.path, prefix, runtime) || underPrefix(slice, clone.b.path, prefix, runtime))
     .map((clone) => ({
       a: { path: clone.a.path, start: clone.a.start, end: clone.a.end },
       b: { path: clone.b.path, start: clone.b.start, end: clone.b.end },
@@ -272,40 +322,6 @@ function duplicatesPayload(slice, params, runtime) {
       tokens: clone.tokens,
     }));
   return { total: pairs.length, pairs };
-}
-
-// Whether the filesystem the slice lives on folds case. There is no platform guess and no probe
-// file: the sample is a path the slice already holds, one letter of it is case-flipped, and the
-// runtime answers both halves — does the flipped twin exist, and does it resolve to the same file.
-// A filesystem whose real path keeps the spelling it was given (macOS) cannot answer by equality, so
-// there the slice decides: a folding filesystem cannot hold both spellings of one path.
-function caseSample(slice) {
-  const root = typeof slice?.root === 'string' && slice.root !== '' ? posix(slice.root).replace(/\/+$/, '') : null;
-  const first = Array.isArray(slice?.files) ? slice.files.find((file) => typeof file?.path === 'string' && file.path !== '') : undefined;
-  if (root === null || !first) return null;
-  const relative = posix(first.path);
-  const letters = [...relative];
-  for (let index = letters.length - 1; index >= 0; index -= 1) {
-    const letter = letters[index];
-    if (!/[A-Za-z]/.test(letter)) continue;
-    const flipped = letters.map((char, at) => (at === index ? (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase()) : char)).join('');
-    return { relative, flippedRelative: flipped, absolute: `${root}/${relative}`, flippedAbsolute: `${root}/${flipped}` };
-  }
-  return null;
-}
-
-export function rootFoldsCase(slice, runtime) {
-  const sample = caseSample(slice);
-  if (sample === null || typeof runtime?.exists !== 'function') return false;
-  if (!runtime.exists(sample.flippedAbsolute)) return false; // a folding filesystem would hold it
-  const original = realpathOf(runtime, sample.absolute);
-  const twin = realpathOf(runtime, sample.flippedAbsolute);
-  if (original === null || twin === null) return false;
-  if (original === twin) return true; // the platform canonicalises case in its real path
-  const bothSpellings = (Array.isArray(slice?.files) ? slice.files : []).some(
-    (file) => typeof file?.path === 'string' && posix(file.path).toLowerCase() === sample.relative.toLowerCase() && posix(file.path) !== sample.relative,
-  );
-  return !bothSpellings;
 }
 
 // One file, answered from the slice that is already in memory: no analyzer runs here, the
@@ -321,7 +337,7 @@ function fileReport(slice, params, runtime) {
   if (wanted === '') throw invalidParams('path must be a non-empty repository-relative string');
   const files = Array.isArray(slice.files) ? slice.files : [];
   let file = files.find((entry) => entry.path === wanted) ?? null;
-  if (file === null && rootFoldsCase(slice, runtime)) {
+  if (file === null && foldFor(slice, runtime)) {
     const folded = files.filter((entry) => typeof entry?.path === 'string' && entry.path.toLowerCase() === wanted.toLowerCase());
     if (folded.length > 1) {
       throw Object.assign(
@@ -355,7 +371,7 @@ function fileReport(slice, params, runtime) {
 // counts, per field, how many records carry a null.
 function projectSummary(slice, params, runtime) {
   const prefix = normalisePath(slice, params.path, runtime);
-  const files = (Array.isArray(slice.files) ? slice.files : []).filter((file) => underPrefix(file.path, prefix, runtime));
+  const files = (Array.isArray(slice.files) ? slice.files : []).filter((file) => underPrefix(slice, file.path, prefix, runtime));
   const byLanguage = {};
   const sums = { loc: 0, rloc: 0 };
   const unmeasured = {};
@@ -370,9 +386,9 @@ function projectSummary(slice, params, runtime) {
   }
   // And the two structural counts, over the same subtree: a cycle group or a clone pair belongs
   // to it when any of its sides is under the prefix, which is what report=duplicates does too.
-  const cycles = (Array.isArray(slice.cycles) ? slice.cycles : []).filter((cycle) => prefix === '' || (cycle.members ?? []).some((member) => underPrefix(member, prefix, runtime)));
+  const cycles = (Array.isArray(slice.cycles) ? slice.cycles : []).filter((cycle) => prefix === '' || (cycle.members ?? []).some((member) => underPrefix(slice, member, prefix, runtime)));
   const clones = (Array.isArray(slice.clones) ? slice.clones : []).filter(
-    (clone) => prefix === '' || underPrefix(clone.a?.path ?? '', prefix, runtime) || underPrefix(clone.b?.path ?? '', prefix, runtime),
+    (clone) => prefix === '' || underPrefix(slice, clone.a?.path ?? '', prefix, runtime) || underPrefix(slice, clone.b?.path ?? '', prefix, runtime),
   );
 
   return {
@@ -396,7 +412,7 @@ const VALID_REPORTS = `valid reports: ${REPORTS.join(', ')}`;
 function allRows(slice, params, runtime) {
   const prefix = normalisePath(slice, params.path, runtime);
   const rows = (Array.isArray(slice.files) ? slice.files : [])
-    .filter((file) => underPrefix(file.path, prefix, runtime))
+    .filter((file) => underPrefix(slice, file.path, prefix, runtime))
     .map((file) => recordOf(file));
   rows.sort((a, b) => Buffer.compare(Buffer.from(a.path, 'utf8'), Buffer.from(b.path, 'utf8')));
   return { total: rows.length, rows };

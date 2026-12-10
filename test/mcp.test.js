@@ -363,19 +363,67 @@ test('a case-insensitive filesystem answers APP for app, and a case-sensitive on
 
 test('report=file folds case only when the filesystem itself does, and answers the canonical path', () => {
   // A filesystem that answers the case-flipped twin and is the same file: NTFS, and macOS through
-  // the slice check, both fold. The payload names the slice's own spelling either way.
+  // the slice check, both fold. The payload names the slice's own spelling either way. Each scenario
+  // gets its own slice: the answer is cached on the slice object, as the server caches it per slice.
   const windowsFold = { ...WINDOWS, exists: () => true, realpath: (target) => String(target).toLowerCase() };
-  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, rooted, windowsFold)).path, 'app/DesktopSidebar.vue');
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, { ...rooted }, windowsFold)).path, 'app/DesktopSidebar.vue');
   const macFold = { ...MACOS, exists: () => true };
   assert.equal(payloadOf(report({ report: 'file', path: '/private/tmp/APP/DesktopSidebar.vue' }, { ...rooted, root: '/private/tmp' }, macFold)).path, 'app/DesktopSidebar.vue');
 
   // A filesystem that does not hold the flipped twin keeps today's behaviour exactly: a clear
   // unknown with the closest paths, never a guess.
   const strict = { ...LINUX, exists: () => false };
-  const frame = report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, rooted, strict);
+  const frame = report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, { ...rooted }, strict);
   assert.equal(frame.error.code, -32602);
   assert.match(frame.error.message, /unknown file: APP\/DESKTOPSIDEBAR\.VUE/);
   assert.ok(frame.error.data.closest.includes('app/DesktopSidebar.vue'), 'the closest list still offers the real spelling');
+});
+
+test('one case answer: a folding mount under linux folds in files, summary and file alike', () => {
+  // WSL `/mnt/c` is the case that made the two halves disagree: the platform says linux, the
+  // filesystem folds. Every report must read the filesystem's answer, not the platform's.
+  const wsl = { sep: '/', platform: 'linux', homedir: () => '/home/user', realpath: (target) => String(target).toLowerCase(), exists: () => true };
+  const slice = { ...rooted, root: '/mnt/c/repo' };
+  const files = payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, wsl));
+  assert.equal(files.total, 1, 'files finds the subtree through the mount');
+  assert.equal(files.files[0].path, 'app/DesktopSidebar.vue');
+  const summary = payloadOf(report({ report: 'summary', path: 'APP' }, slice, wsl));
+  assert.equal(summary.files, 1, 'summary counts the same subtree');
+  assert.equal(summary.scope, 'APP');
+  const one = payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, slice, wsl));
+  assert.equal(one.path, 'app/DesktopSidebar.vue', 'and file answers the same canonical path');
+  const pairs = payloadOf(report({ report: 'duplicates', path: 'SRC' }, slice, wsl));
+  assert.equal(pairs.total, 1, 'duplicates folds with the same answer');
+});
+
+test('one case answer: a case-sensitive mount under windows answers as ext4 would', () => {
+  const strict = { sep: '\\', platform: 'win32', homedir: () => 'C:/Users/me', realpath: (target) => target, exists: () => false };
+  const slice = { ...rooted };
+  assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, strict)).total, 0);
+  assert.equal(payloadOf(report({ report: 'summary', path: 'APP' }, slice, strict)).files, 0);
+  const frame = report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, slice, strict);
+  assert.equal(frame.error.code, -32602);
+  assert.match(frame.error.message, /unknown file/);
+});
+
+test('the case answer is asked of the filesystem once per slice', () => {
+  let probes = 0;
+  const counting = {
+    ...LINUX,
+    exists: () => {
+      probes += 1;
+      return false;
+    },
+  };
+  const slice = { ...rooted, root: '/repo' };
+  report({ report: 'files', n: 100, path: 'APP' }, slice, counting);
+  report({ report: 'summary', path: 'APP' }, slice, counting);
+  report({ report: 'duplicates', path: 'APP' }, slice, counting);
+  report({ report: 'file', path: 'APP/x.ts' }, slice, counting);
+  assert.equal(probes, 1, 'a long-lived server probes once per slice');
+  // A different slice is a different question, so it is asked once again.
+  report({ report: 'file', path: 'APP/x.ts' }, { ...slice }, counting);
+  assert.equal(probes, 2);
 });
 
 test('a case-insensitive match that is not unique is reported as a defect, not resolved', () => {
