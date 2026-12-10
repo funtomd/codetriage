@@ -397,7 +397,16 @@ test('one case answer: a folding mount under linux folds in files, summary and f
 });
 
 test('one case answer: a case-sensitive mount under windows answers as ext4 would', () => {
-  const strict = { sep: '\\', platform: 'win32', homedir: () => 'C:/Users/me', realpath: (target) => target, exists: () => false };
+  // A Windows platform whose filesystem is nonetheless case-sensitive: only the exact spelling of
+  // the sampled file exists, so the flipped twin does not and nothing folds.
+  const real = 'E:/repo/src/b.ts';
+  const strict = {
+    sep: '\\',
+    platform: 'win32',
+    homedir: () => 'C:/Users/me',
+    realpath: (target) => target,
+    exists: (target) => String(target) === real,
+  };
   const slice = { ...rooted };
   assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, strict)).total, 0);
   assert.equal(payloadOf(report({ report: 'summary', path: 'APP' }, slice, strict)).files, 0);
@@ -407,11 +416,11 @@ test('one case answer: a case-sensitive mount under windows answers as ext4 woul
 });
 
 test('the case answer is asked of the filesystem once per slice', () => {
-  let probes = 0;
+  let existsCalls = 0;
   const counting = {
     ...LINUX,
     exists: () => {
-      probes += 1;
+      existsCalls += 1;
       return false;
     },
   };
@@ -420,10 +429,33 @@ test('the case answer is asked of the filesystem once per slice', () => {
   report({ report: 'summary', path: 'APP' }, slice, counting);
   report({ report: 'duplicates', path: 'APP' }, slice, counting);
   report({ report: 'file', path: 'APP/x.ts' }, slice, counting);
-  assert.equal(probes, 1, 'a long-lived server probes once per slice');
+  assert.equal(existsCalls, 1, 'a long-lived server probes once per slice');
   // A different slice is a different question, so it is asked once again.
   report({ report: 'file', path: 'APP/x.ts' }, { ...slice }, counting);
-  assert.equal(probes, 2);
+  assert.equal(existsCalls, 2);
+});
+
+test('a sample that vanished after the slice was built falls back to the platform, not to "flat"', () => {
+  // The probe is lazy, so a checkout or a rename can remove the sampled file before the first call
+  // that carries a path. A missing original makes the missing twin meaningless: the answer must be
+  // the platform fallback, not a cached "does not fold" that would empty APP on NTFS for good.
+  const gone = { sep: '\\', platform: 'win32', homedir: () => 'C:/Users/me', realpath: (target) => target, exists: () => false };
+  const slice = { ...rooted };
+  assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, slice, gone)).total, 1, 'win32 fallback still folds');
+  assert.equal(payloadOf(report({ report: 'file', path: 'APP/DESKTOPSIDEBAR.VUE' }, slice, gone)).path, 'app/DesktopSidebar.vue');
+});
+
+test('a first file with no letter does not force the platform fallback', () => {
+  const sampleable = {
+    ...rooted,
+    root: '/mnt/c/repo',
+    files: [
+      { path: '2024.10/1.2.ts', language: 'typescript', loc: 1, rloc: 1, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: false, dup_lines: 0 },
+      { path: 'app/DesktopSidebar.vue', language: 'vue', loc: 120, rloc: 100, complexity: 8, logic_complexity: 5, max_cx_per_fn: 3, long_method: 0, in_cycle: false, dup_lines: 4 },
+    ],
+  };
+  const wsl = { sep: '/', platform: 'linux', homedir: () => '/home/user', realpath: (target) => String(target).toLowerCase(), exists: () => true };
+  assert.equal(payloadOf(report({ report: 'files', n: 100, path: 'APP' }, sampleable, wsl)).total, 1, 'the second file is the sample when the first has no letter');
 });
 
 test('a case-insensitive match that is not unique is reported as a defect, not resolved', () => {

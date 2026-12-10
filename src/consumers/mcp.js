@@ -142,31 +142,38 @@ function realpathOf(runtime, value) {
 //
 // The sample is a path the slice already holds — one letter of it is case-flipped and the runtime
 // answers both halves: does the flipped twin exist, and does it resolve to the same file. No probe
-// file is written and no platform is guessed; the platform is only the fallback when the slice
-// carries no file to sample from. The answer is cached on the slice object, which is immutable, so a
-// long-lived server probes once and a sample that existed when the slice was built cannot vanish
-// underneath it.
+// file is written and no platform is guessed; the platform is only the fallback when the filesystem
+// cannot be asked: no sample, no `exists` port, or a sample that has since disappeared from disk.
 const caseAnswers = new WeakMap();
 
 function caseSample(slice) {
   const root = typeof slice?.root === 'string' && slice.root !== '' ? posix(slice.root).replace(/\/+$/, '') : null;
-  const first = Array.isArray(slice?.files) ? slice.files.find((file) => typeof file?.path === 'string' && file.path !== '') : undefined;
-  if (root === null || !first) return null;
-  const relative = posix(first.path);
-  const letters = [...relative];
-  for (let index = letters.length - 1; index >= 0; index -= 1) {
-    const letter = letters[index];
-    if (!/[A-Za-z]/.test(letter)) continue;
-    const flipped = letters.map((char, at) => (at === index ? (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase()) : char)).join('');
-    return { relative, flippedRelative: flipped, absolute: `${root}/${relative}`, flippedAbsolute: `${root}/${flipped}` };
+  if (root === null || !Array.isArray(slice?.files)) return null;
+  // The first file that carries a letter: a path made only of digits, dots and slashes cannot be
+  // case-flipped, and falling back to the platform because the first file happens to be one of those
+  // would bring back the very disagreement this answer exists to remove.
+  for (const file of slice.files) {
+    if (typeof file?.path !== 'string' || file.path === '') continue;
+    const relative = posix(file.path);
+    const letters = [...relative];
+    for (let index = letters.length - 1; index >= 0; index -= 1) {
+      const letter = letters[index];
+      if (!/[A-Za-z]/.test(letter)) continue;
+      const flipped = letters.map((char, at) => (at === index ? (char === char.toLowerCase() ? char.toUpperCase() : char.toLowerCase()) : char)).join('');
+      return { relative, flippedRelative: flipped, absolute: `${root}/${relative}`, flippedAbsolute: `${root}/${flipped}` };
+    }
   }
   return null;
 }
 
-// true / false when the filesystem answered, null when there is nothing to ask with.
+// true / false when the filesystem answered, null when it cannot be asked with what we hold.
 function probeFoldsCase(slice, runtime) {
   const sample = caseSample(slice);
   if (sample === null || typeof runtime?.exists !== 'function') return null;
+  // The probe is lazy — it runs on the first call that carries a path, not when the slice is built — so
+  // the sample may have been deleted since (a checkout, a rename). A missing original makes the missing
+  // twin meaningless: that is "cannot ask", never "does not fold".
+  if (!runtime.exists(sample.absolute)) return null;
   if (!runtime.exists(sample.flippedAbsolute)) return false; // a folding filesystem would hold it
   const original = realpathOf(runtime, sample.absolute);
   const twin = realpathOf(runtime, sample.flippedAbsolute);
