@@ -8,6 +8,7 @@
 import path from 'node:path';
 
 const MANAGERS = new Set(['winget', 'brew', 'apt-get', 'apt', 'dnf', 'pacman']);
+const AGENT_CLIS = new Set(['opencode', 'claude', 'codex']);
 
 export function makeRuntime(options = {}) {
   const pythonState = { ...(options.python ?? {}) };
@@ -16,8 +17,11 @@ export function makeRuntime(options = {}) {
   const pip = options.pip ?? { status: 0, stdout: '', stderr: '' };
   const exists = options.exists ?? (() => false);
   const where = options.where ?? false;
+  const agentState = { ...(options.agents ?? {}) };
   const stat = options.stat ?? (() => ({ size: 1, directory: false, file: true }));
   const calls = [];
+  const OPENCODE_CONFIG = /[\\/]\.config[\\/]opencode[\\/]opencode\.jsonc$/;
+  const opencodeConfigured = () => (agentState.opencode ?? 'absent') !== 'absent';
 
   return {
     sep: '\\',
@@ -26,19 +30,48 @@ export function makeRuntime(options = {}) {
     dirname: (target) => path.dirname(target),
     resolve: (target) => path.resolve(target),
     realpath: (target) => target,
-    exists,
+    exists: (target) => (opencodeConfigured() && OPENCODE_CONFIG.test(String(target)) ? true : exists(target)),
     stat,
-    readText: options.readText ?? (() => ''),
+    readText: (target) => (OPENCODE_CONFIG.test(String(target))
+      ? '{"mcp":{"servers":{"codetriage":{"type":"local","command":["npx","-y","@funtomd/codetriage","mcp"]}}}}'
+      : (options.readText ?? (() => ''))(target)),
     remove: () => {},
     mkdtemp: () => 'TMP',
     cacheDir: () => options.cacheDir ?? 'C:/cache/codetriage',
+    homedir: () => options.home ?? 'C:/home',
     writeText: options.writeText ?? (() => {}),
     mkdirp: () => {},
     execFile(file, args = []) {
       calls.push(`${file} ${args.join(' ')}`);
       if (file === 'where' || file === 'which') {
+        const wanted = typeof where === 'object' && where !== null ? Boolean(where[args[0]]) : where;
         const output = typeof where === 'string' ? where : `C:/bin/${args[0]}`;
-        return { status: where ? 0 : 1, stdout: where ? output : '', stderr: '' };
+        return { status: wanted ? 0 : 1, stdout: wanted ? output : '', stderr: '' };
+      }
+      // The three agent CLIs, routed by their own `mcp` subcommands, over the state a test sets.
+      // The CLI arrives as a resolved path once integrations.js has located it, so the route is by
+      // base name, with any Windows shim extension stripped.
+      const cli = path.basename(file).replace(/\.(exe|cmd|bat|ps1)$/i, '');
+      if (AGENT_CLIS.has(cli)) {
+        const current = agentState[cli] ?? 'absent';
+        const ours = cli === 'claude'
+          ? 'codetriage:\n  Command: npx\n  Args: -y @funtomd/codetriage mcp\n'
+          : 'codetriage\n  command: npx\n  args: -y @funtomd/codetriage mcp\n';
+        const theirs = cli === 'claude'
+          ? 'codetriage:\n  Command: node\n  Args: /home/me/mine.js\n'
+          : 'codetriage\n  command: node\n  args: /home/me/mine.js\n';
+        if (args[0] === 'mcp' && args[1] === 'list') {
+          return { status: 0, stdout: current === 'absent' ? 'No MCP servers configured\n' : '  codetriage  configured\n', stderr: '' };
+        }
+        if (args[0] === 'mcp' && args[1] === 'get') {
+          if (current === 'absent') return { status: 1, stdout: '', stderr: 'No MCP server found with name: codetriage' };
+          return { status: 0, stdout: current === 'different' ? theirs : ours, stderr: '' };
+        }
+        if (args[0] === 'mcp' && args[1] === 'add') {
+          if (current !== 'absent') return { status: 1, stdout: '', stderr: 'already exists' };
+          agentState[cli] = 'ours';
+          return { status: 0, stdout: 'added\n', stderr: '' };
+        }
       }
       if (MANAGERS.has(file)) {
         if (options.installMakesPython) pythonState.py = 0;

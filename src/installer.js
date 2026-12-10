@@ -7,6 +7,7 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { installIntegrations } from './integrations.js';
 import { findInNodeModules, findPython, hasLizard } from './tools.js';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -107,7 +108,7 @@ export async function askYesNo(question, stdout) {
 // caller supplies a readline-backed one on a TTY, a fake in tests). Returns 0 always.
 // `quiet` drops the "present" lines for a run whose user asked nothing (the offer on a
 // first slice); `remember` records a decline so the question is asked once.
-export async function runInstaller({ runtime, platform, env = {}, isTTY = false, stdout, ask, root = '.', managers, quiet = false, remember = false } = {}) {
+async function installAnalyzers({ runtime, platform, env = {}, isTTY = false, stdout, ask, root = '.', managers, quiet = false, remember = false } = {}) {
   const write = (line) => stdout.write(`codetriage: ${line}\n`);
   const sayPresent = quiet ? () => {} : write;
 
@@ -189,6 +190,16 @@ export async function runInstaller({ runtime, platform, env = {}, isTTY = false,
   return 0;
 }
 
+
+// The install entry point. It runs the analyzer part and, when the caller asks for it, the
+// agent integration — the one step whose failure is never the run's failure.
+export async function runInstaller(options = {}) {
+  const code = await installAnalyzers(options);
+  if (options.agents) {
+    installIntegrations({ runtime: options.runtime, env: options.env ?? {}, stdout: options.stdout, home: options.home });
+  }
+  return code;
+}
 // The marker that remembers a decline, so the question is asked once. It lives in the
 // user's cache directory; `codetriage setup` ignores it because it was asked for.
 function declineMarker(runtime) {

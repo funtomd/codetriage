@@ -14,7 +14,7 @@ export async function postinstall({ env = process.env, runtime = createRuntime()
   if (env.CODETRIAGE_SKIP_SETUP === '1') return 0;
   try {
     const consent = ask ?? ((question) => askYesNo(question, stdout));
-    await runInstaller({ runtime, platform, env, isTTY, stdout, ask: consent, root });
+    await runInstaller({ runtime, platform, env, isTTY, stdout, ask: consent, root, agents: true });
   } catch {
     // a postinstall that throws would fail the install; this one never does
   }

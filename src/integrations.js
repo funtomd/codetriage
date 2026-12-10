@@ -1,0 +1,275 @@
+// Agent integration (contracts/agents.md): at install time, find the coding agents on the
+// machine, print which were found and how, and register this package's MCP server in each
+// agent's own global config. Everything here goes through the vendor's own CLI — `opencode mcp`,
+// `claude mcp`, `codex mcp` — because the CLI is the authority on the file it owns; we only parse
+// what it prints. Nothing is written when the entry is already ours, and an entry that differs is
+// reported and left alone. Every command is a value the caller can inject, so a test never
+// touches a real configuration.
+
+import os from 'node:os';
+import path from 'node:path';
+
+export const SERVER_NAME = 'codetriage';
+
+// The server runs with the agent's working directory, which is the project the agent sits in:
+// no path argument, so `slice` and `mcp` resolve against that directory.
+export const SERVER_COMMAND = Object.freeze(['npx', '-y', '@funtomd/codetriage', 'mcp']);
+
+export const AGENTS = Object.freeze([
+  {
+    id: 'opencode',
+    label: 'opencode',
+    cli: 'opencode',
+    configDir: ['.config', 'opencode'],
+    configFile: ['.config', 'opencode', 'opencode.jsonc'],
+    add: ['mcp', 'add', SERVER_NAME, '--global', '--', ...SERVER_COMMAND],
+    // `opencode mcp list` reads the project configuration, not the global one, and the CLI has no
+    // `get` at all: the global file is read here, and an existing entry is reported, never modified.
+    list: null,
+    get: null,
+  },
+  {
+    id: 'claude',
+    label: 'Claude Code',
+    cli: 'claude',
+    configDir: ['.claude'],
+    configFile: ['.claude.json'],
+    add: ['mcp', 'add', SERVER_NAME, '-s', 'user', '--', ...SERVER_COMMAND],
+    list: ['mcp', 'list'],
+    get: ['mcp', 'get', SERVER_NAME],
+  },
+  {
+    id: 'codex',
+    label: 'Codex',
+    cli: 'codex',
+    configDir: ['.codex'],
+    configFile: ['.codex', 'config.toml'],
+    add: ['mcp', 'add', SERVER_NAME, '--', ...SERVER_COMMAND],
+    list: ['mcp', 'list'],
+    get: ['mcp', 'get', SERVER_NAME],
+  },
+]);
+
+// A bare command name is not resolved through PATHEXT by Node, and on Windows the same tool is a
+// .cmd or a .ps1 shim. Locate it once, prefer an executable or a .cmd over a PowerShell script, and
+// run a .ps1 through PowerShell because Node cannot spawn it directly.
+function resolveCli(runtime, cli) {
+  const locator = runtime.sep === '\\' ? 'where' : 'which';
+  let found;
+  try {
+    found = runtime.execFile(locator, [cli]);
+  } catch {
+    return cli;
+  }
+  if (!found || found.status !== 0) return cli;
+  const paths = String(found.stdout ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return paths.find((entry) => /\.(exe|cmd|bat)$/i.test(entry)) ?? paths[0] ?? cli;
+}
+
+function invoke(runtime, cli, args, options) {
+  const resolved = resolveCli(runtime, cli);
+  if (/\.ps1$/i.test(resolved)) {
+    return runtime.execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolved, ...args], options);
+  }
+  return runtime.execFile(resolved, args, options);
+}
+
+// The switch a person sets to keep a run from touching any agent config, used by CI and by an
+// automated install. CODETRIAGE_SKIP_SETUP already skips the whole setup step, so it counts too.
+export function integrationsSkipped(env = {}) {
+  return env.CODETRIAGE_SKIP_SETUP === '1' || env.CODETRIAGE_SKIP_AGENTS === '1' || env.CI === 'true';
+}
+
+function homeOf(runtime, home) {
+  return home ?? runtime.homedir?.() ?? os.homedir();
+}
+
+function onPath(runtime, cli) {
+  try {
+    return runtime.execFile(runtime.sep === '\\' ? 'where' : 'which', [cli]).status === 0;
+  } catch {
+    return false;
+  }
+}
+
+// Which agents exist, and why: the executable on PATH, the configuration directory, or both.
+export function detectAgents(runtime, options = {}) {
+  const home = homeOf(runtime, options.home);
+  return AGENTS.map((agent) => {
+    const hasPath = onPath(runtime, agent.cli);
+    const configDir = runtime.join(home, ...agent.configDir);
+    const hasConfig = runtime.exists(configDir);
+    const via = hasPath && hasConfig ? 'PATH and config directory' : hasPath ? 'PATH' : hasConfig ? 'config directory' : null;
+    return { agent, found: via !== null, via, configDir, cli: agent.cli };
+  });
+}
+
+// What every agent was searched for, printed when none is found (and available to doctor).
+export function searchedPaths(runtime, options = {}) {
+  const home = homeOf(runtime, options.home);
+  return AGENTS.map((agent) => ({
+    label: agent.label,
+    command: agent.cli,
+    configDir: runtime.join(home, ...agent.configDir),
+    configFile: runtime.join(home, ...agent.configFile),
+  }));
+}
+
+function parseGet(output, agent) {
+  const text = String(output ?? '');
+  if (agent.id === 'claude') {
+    const command = text.match(/^\s*Command:\s*(.+)$/m)?.[1]?.trim();
+    const args = text.match(/^\s*Args:\s*(.+)$/m)?.[1]?.trim();
+    return command ? { command, args: args ?? '' } : null;
+  }
+  const command = text.match(/^\s*command:\s*(.+)$/m)?.[1]?.trim();
+  const args = text.match(/^\s*args:\s*(.+)$/m)?.[1]?.trim();
+  return command ? { command, args: args ?? '' } : null;
+}
+
+// Our entry, normalised to one line, so two spellings of the same command compare equal.
+function expectedEntry() {
+  return SERVER_COMMAND.join(' ');
+}
+
+function isOurs(entry) {
+  if (!entry) return false;
+  const actual = `${entry.command} ${entry.args}`.replace(/\s+/g, ' ').trim();
+  return actual === expectedEntry();
+}
+
+// The state of one agent: absent, ours, or different (with what it says), and whether the read
+// itself failed, which is never treated as "absent" — a failed read must not cause a write.
+export function agentState(runtime, agent, options = {}) {
+  const home = homeOf(runtime, options.home);
+  const run = (args) => invoke(runtime, agent.cli, args, { cwd: options.cwd ?? home });
+
+  // An agent whose CLI cannot report its servers: read the global file the CLI writes.
+  if (!agent.list) {
+    const file = runtime.join(home, ...agent.configFile);
+    if (!runtime.exists(file)) return { state: 'absent', detail: 'no global configuration file' };
+    const text = String(runtime.readText(file) ?? '');
+    const present = /"[^"]*"\s*:\s*\{[^}]*"command"/m.test(text) && text.includes(`"${SERVER_NAME}"`);
+    if (!present) return { state: 'absent', detail: 'not configured' };
+    return { state: 'present', detail: `configured in ${file}; this CLI cannot read the entry back, so it was not touched` };
+  }
+
+  const listed = run(agent.list);
+  const listing = String(listed.stdout ?? '');
+  const empty = /no mcp servers|no servers configured/i.test(listing);
+  if (listed.status !== 0 && !empty && listing.trim() === '') {
+    return { state: 'unknown', detail: `\`${agent.cli} ${agent.list.join(' ')}\` exited with ${listed.status}` };
+  }
+  const present = !empty && new RegExp(`(^|\\s)${SERVER_NAME}(\\s|$|:)`, 'm').test(listing);
+  if (!present) return { state: 'absent', detail: 'not configured' };
+  if (!agent.get) {
+    return { state: 'present', detail: 'configured; this CLI cannot read the entry back, so it was not touched' };
+  }
+  const got = run(agent.get);
+  if (got.status !== 0) {
+    return { state: 'present', detail: 'configured; the entry could not be read back, so it was not touched' };
+  }
+  const entry = parseGet(got.stdout, agent);
+  if (isOurs(entry)) return { state: 'ours', detail: `${expectedEntry()}` };
+  const actual = entry ? `${entry.command} ${entry.args}`.replace(/\s+/g, ' ').trim() : 'unreadable';
+  return { state: 'different', detail: `expected \`${expectedEntry()}\`, found \`${actual}\`` };
+}
+
+// Register where it is absent; report where it differs or is already there. Returns one result
+// per agent and never throws: a failure is a result, because the run always exits 0.
+export function registerAgents(runtime, options = {}) {
+  const home = homeOf(runtime, options.home);
+  const detected = detectAgents(runtime, { home });
+  const found = detected.filter((entry) => entry.found);
+
+  // Decision from grilling: with no agent found, the opencode integration is installed anyway
+  // rather than failing, because it is the agent this house runs and the CLI reports its own
+  // absence if it is not there.
+  const targets = found.length > 0 ? found : detected.filter((entry) => entry.agent.id === 'opencode');
+
+  return targets.map((entry) => {
+    const before = agentState(runtime, entry.agent, { home, cwd: home });
+    if (before.state === 'ours' || before.state === 'present') {
+      return { ...entry, action: 'already', detail: before.detail };
+    }
+    if (before.state === 'different') {
+      return { ...entry, action: 'skipped', detail: before.detail };
+    }
+    if (before.state === 'unknown') {
+      return { ...entry, action: 'skipped', detail: before.detail };
+    }
+    const added = invoke(runtime, entry.agent.cli, entry.agent.add, { cwd: home });
+    if (added.status !== 0) {
+      const why = String(added.stderr || added.stdout || '').trim().split(/\r?\n/).filter(Boolean)[0] ?? `exit ${added.status}`;
+      return { ...entry, action: 'failed', detail: `\`${entry.agent.cli} ${entry.agent.add.join(' ')}\` failed: ${why}` };
+    }
+    const after = agentState(runtime, entry.agent, { home, cwd: home });
+    if (after.state === 'absent') {
+      return { ...entry, action: 'failed', detail: 'the CLI reported success but the server is still not listed' };
+    }
+    return { ...entry, action: 'registered', detail: expectedEntry() };
+  });
+}
+
+function row(result) {
+  const say = {
+    registered: () => `MCP tool registered: ${result.detail}`,
+    already: () => `MCP tool already registered; nothing written (${result.detail})`,
+    skipped: () => `MCP tool left alone: ${result.detail}`,
+    failed: () => `MCP tool registration failed: ${result.detail}`,
+  }[result.action];
+  return `${result.agent.label} (found via ${result.via}) — ${say()}`;
+}
+
+// The install-time step: print what was found, then register. Silent about failures it cannot
+// fix, never prompts, always returns 0. `dryRun` prints the plan without writing, which is what
+// CI and the skip switch get.
+export function installIntegrations({ runtime, env = {}, stdout, home, dryRun = false } = {}) {
+  const write = (line) => stdout.write(`codetriage: ${line}\n`);
+  const skipped = integrationsSkipped(env);
+  const detected = detectAgents(runtime, { home });
+  const found = detected.filter((entry) => entry.found);
+
+  if (found.length === 0) {
+    write('no coding agent found on this machine; searched:');
+    for (const entry of searchedPaths(runtime, { home })) {
+      write(`  ${entry.label}: \`${entry.command} --version\` on PATH, or the directory ${entry.configDir}`);
+    }
+    write('installing the opencode integration by default');
+  } else {
+    for (const entry of detected) {
+      write(`${entry.agent.label}: ${entry.found ? `found via ${entry.via}` : 'not found'}`);
+    }
+  }
+
+  if (skipped) {
+    write('agent integration skipped (CODETRIAGE_SKIP_AGENTS, CODETRIAGE_SKIP_SETUP or CI)');
+    return { results: [], skipped: true };
+  }
+  if (dryRun) {
+    write('dry run: no agent configuration was written');
+    return { results: [], skipped: true };
+  }
+
+  const results = registerAgents(runtime, { home });
+  for (const result of results) write(row(result));
+  return { results, skipped: false };
+}
+
+// What `doctor` says about each agent: found how, and whether the MCP tool is registered there.
+export function agentRows(runtime, options = {}) {
+  const home = homeOf(runtime, options.home);
+  return detectAgents(runtime, { home }).map((entry) => {
+    const state = entry.found ? agentState(runtime, entry.agent, { home, cwd: home }) : { state: 'absent', detail: 'not installed' };
+    const registered = state.state === 'ours' || state.state === 'present';
+    return {
+      tool: entry.agent.label,
+      provides: `MCP tool (\`${SERVER_NAME}\`), ${entry.found ? `found via ${entry.via}` : 'not found'}`,
+      present: registered,
+      remediation: entry.found ? 'run `codetriage setup` to register it' : `install ${entry.agent.label}, or set CODETRIAGE_SKIP_AGENTS=1`,
+    };
+  });
+}

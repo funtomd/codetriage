@@ -107,6 +107,10 @@ export function createRuntime(overrides = {}) {
       const base = process.env.LOCALAPPDATA || process.env.XDG_CACHE_HOME || path.join(homedir(), '.cache');
       return path.join(base, 'codetriage');
     },
+    // The user's home directory, for the agent config paths of integrations.js.
+    homedir() {
+      return homedir();
+    },
     mkdtemp(prefix) {
       return mkdtempSync(path.join(tmpdir(), prefix));
     },
