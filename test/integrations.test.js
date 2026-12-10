@@ -27,14 +27,17 @@ function sink() {
 }
 
 // The three config directories as the walk sees them, with optional per-agent presence.
-function runtimeFor({ path = {}, dirs = [], agents = {} } = {}) {
-  const known = new Set(dirs.map((dir) => dir.replace(/\\/g, '/')));
+function runtimeFor({ path = {}, dirs = [], files = [], agents = {}, ...rest } = {}) {
+  const known = new Set([...dirs, ...files].map((entry) => entry.replace(/\\/g, '/')));
   return makeRuntime({
     where: path,
     exists: (target) => known.has(String(target).replace(/\\/g, '/')),
     agents,
+    ...rest,
   });
 }
+
+const OPENCODE_CONFIG_FILE = `${HOME}/.config/opencode/opencode.jsonc`;
 
 test('each agent is found by PATH, by its config directory, or by both', () => {
   const runtime = runtimeFor({
@@ -102,6 +105,53 @@ test('an entry a person wrote is reported and left alone', () => {
   assert.match(claude.detail, /expected `npx -y @funtomd\/codetriage mcp`, found `node \/home\/me\/mine\.js`/);
   assert.ok(!runtime.calls.some((call) => call.startsWith('claude mcp add')), 'the hand-written entry is never overwritten');
   assert.match(stdout.text, /left alone/);
+});
+
+test('a global config that cannot be read is unknown, so nothing is written and the run still returns', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const opencode = result.results.find((entry) => entry.agent.id === 'opencode');
+  assert.equal(opencode.action, 'skipped');
+  assert.match(opencode.detail, /could not be read/);
+  assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'a failed read never causes a write');
+  assert.match(stdout.text, /left alone/);
+});
+
+test('an entry commented out in the JSONC reads absent, while a live one reads present', () => {
+  const commented = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => '{\n  // "codetriage": { "type": "local", "command": ["npx", "-y", "@funtomd/codetriage", "mcp"] },\n  "mcp": { "servers": {} }\n}\n',
+  });
+  assert.equal(agentState(commented, AGENTS[0], { home: HOME }).state, 'absent');
+
+  const live = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => '{\n  "mcp": { "servers": { "codetriage": { "type": "local", "command": ["npx"] } } }\n}\n',
+  });
+  assert.equal(agentState(live, AGENTS[0], { home: HOME }).state, 'present');
+});
+
+test('a list command that fails while printing text is unknown, not absent', () => {
+  const runtime = runtimeFor({
+    path: { claude: true },
+    agents: { claude: 'absent' },
+    listRuns: { claude: { status: 1, stdout: 'Error: could not read the configuration file\n', stderr: '' } },
+  });
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const claude = result.results.find((entry) => entry.agent.id === 'claude');
+  assert.equal(claude.action, 'skipped');
+  assert.match(claude.detail, /exited with 1/);
+  assert.ok(!runtime.calls.some((call) => call.includes('claude mcp add')), 'a failed list never causes a write');
 });
 
 test('with no agent found it prints the search and installs opencode by default', () => {

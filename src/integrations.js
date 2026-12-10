@@ -141,6 +141,41 @@ function isOurs(entry) {
   return actual === expectedEntry();
 }
 
+// JSONC is legal in the file the CLI writes, so a commented-out entry must not read as present:
+// strip the comments that sit outside a string before matching. Presence is a grep, not a parse.
+function stripComments(text) {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (inString) {
+      out += char;
+      if (char === '\\') {
+        out += text[i + 1] ?? '';
+        i += 1;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      out += char;
+    } else if (char === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      out += '\n';
+    } else if (char === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i += 1;
+      i += 1;
+      out += ' ';
+    } else {
+      out += char;
+    }
+  }
+  return out;
+}
+
 // The state of one agent: absent, ours, or different (with what it says), and whether the read
 // itself failed, which is never treated as "absent" — a failed read must not cause a write.
 export function agentState(runtime, agent, options = {}) {
@@ -151,8 +186,15 @@ export function agentState(runtime, agent, options = {}) {
   if (!agent.list) {
     const file = runtime.join(home, ...agent.configFile);
     if (!runtime.exists(file)) return { state: 'absent', detail: 'no global configuration file' };
-    const text = String(runtime.readText(file) ?? '');
-    const present = /"[^"]*"\s*:\s*\{[^}]*"command"/m.test(text) && text.includes(`"${SERVER_NAME}"`);
+    let text;
+    try {
+      text = String(runtime.readText(file) ?? '');
+    } catch {
+      // EACCES, or a path that is a directory: a failed read is not a fact to write over.
+      return { state: 'unknown', detail: `\`${file}\` could not be read` };
+    }
+    const readable = stripComments(text);
+    const present = /"[^"]*"\s*:\s*\{[^}]*"command"/m.test(readable) && readable.includes(`"${SERVER_NAME}"`);
     if (!present) return { state: 'absent', detail: 'not configured' };
     return { state: 'present', detail: `configured in ${file}; this CLI cannot read the entry back, so it was not touched` };
   }
@@ -160,7 +202,8 @@ export function agentState(runtime, agent, options = {}) {
   const listed = run(agent.list);
   const listing = String(listed.stdout ?? '');
   const empty = /no mcp servers|no servers configured/i.test(listing);
-  if (listed.status !== 0 && !empty && listing.trim() === '') {
+  // A non-zero exit is a failed read whatever it printed, unless it printed its own "no servers".
+  if (listed.status !== 0 && !empty) {
     return { state: 'unknown', detail: `\`${agent.cli} ${agent.list.join(' ')}\` exited with ${listed.status}` };
   }
   const present = !empty && new RegExp(`(^|\\s)${SERVER_NAME}(\\s|$|:)`, 'm').test(listing);

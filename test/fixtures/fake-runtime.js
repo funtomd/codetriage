@@ -33,7 +33,7 @@ export function makeRuntime(options = {}) {
     exists: (target) => (opencodeConfigured() && OPENCODE_CONFIG.test(String(target)) ? true : exists(target)),
     stat,
     readText: (target) => (OPENCODE_CONFIG.test(String(target))
-      ? '{"mcp":{"servers":{"codetriage":{"type":"local","command":["npx","-y","@funtomd/codetriage","mcp"]}}}}'
+      ? (options.readText ? options.readText(target) : '{"mcp":{"servers":{"codetriage":{"type":"local","command":["npx","-y","@funtomd/codetriage","mcp"]}}}}')
       : (options.readText ?? (() => ''))(target)),
     remove: () => {},
     mkdtemp: () => 'TMP',
@@ -61,6 +61,9 @@ export function makeRuntime(options = {}) {
           ? 'codetriage:\n  Command: node\n  Args: /home/me/mine.js\n'
           : 'codetriage\n  command: node\n  args: /home/me/mine.js\n';
         if (args[0] === 'mcp' && args[1] === 'list') {
+          // A CLI that fails while still printing: the caller must read that as unknown, not absent.
+          const failing = (options.listRuns ?? {})[cli];
+          if (failing) return { status: failing.status ?? 1, stdout: failing.stdout ?? '', stderr: failing.stderr ?? '' };
           return { status: 0, stdout: current === 'absent' ? 'No MCP servers configured\n' : '  codetriage  configured\n', stderr: '' };
         }
         if (args[0] === 'mcp' && args[1] === 'get') {
