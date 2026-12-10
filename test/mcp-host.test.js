@@ -132,7 +132,7 @@ test('the path forms answer over the real stdio frame path', async (t) => {
   assert.ok(scoped.files > 0 && scoped.files < whole.files, `summary of app/ is smaller (${scoped.files} of ${whole.files})`);
 
   assert.equal(frames[outside].error.code, -32602);
-  assert.ok(frames[outside].error.message.includes(assembled.root.replace(/\\/g, '/')), `the message names the root: ${frames[outside].error.message}`);
+  assert.ok(frames[outside].error.message.replace(/\\/g, '/').includes(assembled.root.replace(/\\/g, '/')), `the message names the root: ${frames[outside].error.message}`);
 
   // report=file with both spellings of one real path
   const vue = (assembled.files ?? []).find((file) => file.path.endsWith('DesktopSidebar.vue'));

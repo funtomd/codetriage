@@ -11,6 +11,7 @@ import {
   SERVER_COMMAND,
   agentRows,
   agentState,
+  assetTargets,
   detectAgents,
   installIntegrations,
   integrationsSkipped,
@@ -254,4 +255,54 @@ test('the server command keeps the project as the working directory', () => {
   // slice artifacts land there and `report: "file"` paths resolve against that repository.
   assert.deepEqual([...SERVER_COMMAND], ['npx', '-y', '@funtomd/codetriage', 'mcp']);
   assert.ok(!SERVER_COMMAND.includes('.'));
+});
+
+// XDG_CONFIG_HOME is how a POSIX machine relocates a tool's global configuration, and it arrives
+// through the env port so this test never reads the machine it runs on.
+test('XDG_CONFIG_HOME relocates opencode and codex, and never Claude', () => {
+  const slash = (value) => String(value).replace(/\\/g, '/');
+  const env = { XDG_CONFIG_HOME: '/xdg' };
+  const runtime = runtimeFor({});
+  const searched = searchedPaths(runtime, { home: HOME, env });
+  const byLabel = Object.fromEntries(searched.map((entry) => [entry.label, entry]));
+  assert.equal(slash(byLabel.opencode.configDir), '/xdg/opencode');
+  assert.equal(slash(byLabel.opencode.configFile), '/xdg/opencode/opencode.jsonc');
+  assert.equal(slash(byLabel.Codex.configDir), '/xdg/codex');
+  assert.equal(slash(byLabel.Codex.configFile), '/xdg/codex/config.toml');
+  assert.equal(slash(byLabel['Claude Code'].configDir), 'C:/home/.claude', 'Claude keeps its own directory');
+  assert.equal(slash(byLabel['Claude Code'].configFile), 'C:/home/.claude.json');
+
+  const detected = Object.fromEntries(detectAgents(runtime, { home: HOME, env }).map((entry) => [entry.agent.id, entry]));
+  assert.equal(slash(detected.opencode.configDir), '/xdg/opencode');
+
+  const skill = assetTargets(runtime, AGENTS.find((agent) => agent.id === 'opencode'), HOME, env)[0];
+  assert.equal(slash(skill.path), '/xdg/opencode/skills/codetriage/SKILL.md');
+
+  // Without the variable every agent keeps the path its CLI uses on its own.
+  const fallback = searchedPaths(runtime, { home: HOME });
+  const plain = Object.fromEntries(fallback.map((entry) => [entry.label, entry]));
+  assert.equal(slash(plain.opencode.configFile), 'C:/home/.config/opencode/opencode.jsonc');
+  assert.equal(slash(plain.Codex.configFile), 'C:/home/.codex/config.toml');
+});
+
+test('the entry opencode is read from is the one XDG names, not the home default', () => {
+  const xdgFile = '/xdg/opencode/opencode.jsonc';
+  const runtime = runtimeFor({ files: [xdgFile], readText: () => '{}' });
+  const opencode = AGENTS.find((agent) => agent.id === 'opencode');
+  const withXdg = agentState(runtime, opencode, { home: HOME, cwd: HOME, env: { XDG_CONFIG_HOME: '/xdg' } });
+  assert.equal(withXdg.state, 'absent');
+  assert.equal(withXdg.detail, 'not configured', 'the XDG file was read');
+  const without = agentState(runtime, opencode, { home: HOME, cwd: HOME, env: {} });
+  assert.equal(without.detail, 'no global configuration file', 'and the home default was not invented');
+});
+
+// The agents differ per platform only in where their binaries live: the commands themselves carry
+// no separator and no Windows shim extension, so the same table is right on macOS and Linux.
+test('no agent command carries a platform separator or a Windows extension', () => {
+  for (const agent of AGENTS) {
+    for (const part of [agent.cli, ...agent.add, ...(agent.list ?? []), ...(agent.get ?? [])]) {
+      assert.ok(!String(part).includes('\\'), `${agent.id} has no backslash in ${part}`);
+      assert.ok(!/\.(exe|cmd|bat|ps1)$/i.test(String(part)), `${agent.id} names no shim: ${part}`);
+    }
+  }
 });

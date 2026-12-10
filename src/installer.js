@@ -199,7 +199,7 @@ export async function runInstaller(options = {}) {
     try {
       await installIntegrations({
         runtime: options.runtime,
-        env: options.env ?? {},
+        env: options.env ?? process.env,
         stdout: options.stdout,
         stderr: options.stderr ?? process.stderr,
         home: options.home,

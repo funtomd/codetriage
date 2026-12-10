@@ -95,7 +95,10 @@ The skill maps plain requests to tool calls, so no special syntax is needed:
 
 Two rules decide the answer's shape. A `file` report is verdict-shaped: score, rank position, cycle
 membership, and a `measured` flag per field. The analysis covers the directory the agent runs in, and
-`path` narrows any report to a prefix.
+`path` narrows any report to a prefix. `path` takes a repository-relative prefix, a path from the
+repository root, or an absolute path inside it — Windows or POSIX, with `\` or `/`, a leading `./` or
+`~`, a trailing `/` — and the root itself, `''` or `.` mean the whole repository; a path outside the root
+is refused with the root named in the message.
 
 If an agent ignores the tool, say "use the codetriage tool" once; in opencode `/codetriage what should
 I fix first` does the same.
@@ -106,9 +109,9 @@ One tool, one required argument `report`:
 
 | `report` | Returns |
 |---|---|
-| `summary` | Files by language, summed `loc`/`rloc`, cycle and clone counts, unmeasured count per field, every analyzer with status and reason |
+| `summary` | Files by language, summed `loc`/`rloc`, cycle and clone counts, unmeasured count per field, every analyzer with status and reason; `path` narrows it to one subtree and `scope` names that subtree (`null` for the whole repository) |
 | `files` | Worst files ranked; `n` (default 20, 1тАУ1000), `metric` (`score`, `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`), `path` prefix. Each record carries its ranked value in `score`, plus the weights used, the total and the excluded count |
-| `file` | One file by `path`: its `metrics/v1` record, score, rank position, cycle group, `measured` flags. An unknown path is refused with up to five closest paths |
+| `file` | One file by `path`: its `metrics/v1` record, score, rank position, cycle group, `measured` flags. An unknown path is refused with up to five closest paths, and the answer carries the slice's own spelling of the path — on a filesystem that ignores case, so does a differently-cased request |
 | `cycles` | Cycle groups (`kind: "module"`) with member chains |
 | `duplicates` | Clone pairs with both line ranges; `path` filters |
 | `all` | Every file row as `metrics.ndjson` writes it, no score, no ranking (~290 KB for 1.4k files, ~675 KB for 3.1k); `path` filters |

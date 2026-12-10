@@ -16,7 +16,7 @@ export function doctorRows(runtime, root, options = {}) {
     { tool: 'jscpd', provides: 'duplicated lines, clone pairs', present: analyzerResolves(runtime, root, 'jscpd'), remediation: 'reinstall @funtomd/codetriage if this persists' },
     { tool: 'Python 3', provides: 'runs lizard and the Python import scan', present: python !== null, remediation: 'a system prerequisite for complexity' },
     { tool: 'lizard', provides: 'cyclomatic and cognitive complexity', present: hasLizard(runtime, python, root), remediation: 'codetriage setup installs it' },
-    ...agentRows(runtime, { home: options.home }),
+    ...agentRows(runtime, { home: options.home, env: options.env ?? process.env }),
   ];
 }
 
@@ -24,7 +24,7 @@ export async function run(options = {}) {
   const runtime = options.runtime ?? createRuntime();
   const root = options.path ?? '.';
   const stdout = options.stdout ?? process.stdout;
-  for (const row of doctorRows(runtime, root, { home: options.home })) {
+  for (const row of doctorRows(runtime, root, { home: options.home, env: options.env })) {
     const state = row.present ? 'present' : `missing — ${row.remediation}`;
     stdout.write(`${row.present ? 'OK  ' : 'MISS'} ${row.tool} — ${row.provides} — ${state}\n`);
   }

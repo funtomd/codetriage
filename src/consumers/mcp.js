@@ -34,7 +34,7 @@ const TOOLS = [
       'all for an export of every file row as metrics/v1 defines it (no ranking, ~289 KB / 1439 rows and ~675 KB / 3090 rows',
       'on the two pilot repositories, so use it when you want to rank or process the whole set yourself).',
       '`path` narrows summary, files, duplicates and all to one subtree and names one file for file; it takes a',
-      'repository-relative prefix, a path from the repository root, or an absolute path inside the root, with either slash,',
+      'repository-relative prefix, a path that starts with the repository root or with `~`, on Windows or POSIX,',
       'and an answer that was narrowed says which subtree in `scope` (null means the whole repository).',
     ].join(' '),
     inputSchema: {
@@ -124,30 +124,91 @@ function isAbsolutePath(value) {
   return /^[A-Za-z]:\//.test(value) || value.startsWith('/');
 }
 
+const posix = (value) => String(value).replace(/\\/g, '/');
+
+function realpathOf(runtime, value) {
+  if (!value || typeof runtime?.realpath !== 'function') return null;
+  try {
+    return posix(runtime.realpath(value));
+  } catch {
+    return null; // a path that does not exist has no real path; the spelled form still counts
+  }
+}
+
+// A case-insensitive filesystem needs a case-insensitive comparison: NTFS is one, APFS is by
+// default, ext4 is not. The platform is the one fact, read through the runtime so a test can
+// model either.
+function foldsCase(runtime) {
+  const platform = runtime?.platform ?? process.platform;
+  return platform === 'win32' || platform === 'darwin';
+}
+
 // One normaliser for every report that reads `path`. An absolute Windows path, an absolute POSIX
 // path, a path that already starts with the server root, backslashes, a leading `./` and a
 // trailing `/` all become a repository-relative POSIX prefix. The root itself, an empty string and
 // `.` mean the whole repository, which is the empty prefix. A path outside the root is a usage
 // error that names the root, because a silently empty answer reads as "nothing to fix here".
-function normalisePath(slice, value) {
+//
+// The root and the given path are compared both as spelled and through the runtime's realpath, so
+// a repository reached through a symlinked directory (macOS `/tmp` -> `/private/tmp`) still matches.
+function normalisePath(slice, value, runtime) {
   if (value === undefined) return '';
   if (typeof value !== 'string') throw invalidParams('path must be a string');
-  let path = value.trim().replace(/\\/g, '/');
+  let path = posix(value.trim());
   if (path === '' || path === '.' || path === './') return '';
-  const root = typeof slice?.root === 'string' && slice.root !== '' ? slice.root.replace(/\\/g, '/').replace(/\/+$/, '') : null;
-  if (root !== null) {
-    // Case-insensitive only where the filesystem is: a Windows root is, a POSIX one is not.
-    const fold = /^[A-Za-z]:\//.test(root) ? (text) => text.toLowerCase() : (text) => text;
-    if (fold(path) === fold(root)) return '';
-    if (fold(path).startsWith(`${fold(root)}/`)) path = path.slice(root.length + 1);
-    else if (isAbsolutePath(path)) throw outsideRoot(value, root);
+
+  if (path === '~' || path.startsWith('~/')) {
+    const home = runtime?.homedir?.();
+    // Without a home directory there is nothing to expand against: the form is a usage error, not
+    // a prefix that silently matches no file.
+    if (typeof home !== 'string' || home === '') throw invalidParams(`a ~ path needs a home directory: ${value}`);
+    path = posix(`${home}${path.slice(1)}`);
+  }
+
+  const fold = foldsCase(runtime) ? (text) => text.toLowerCase() : (text) => text;
+  const roots = [];
+  const addRoot = (candidate) => {
+    if (typeof candidate !== 'string' || candidate === '') return;
+    const trimmed = posix(candidate).replace(/\/+$/, '');
+    if (!roots.includes(trimmed)) roots.push(trimmed);
+  };
+  addRoot(slice?.root);
+  addRoot(realpathOf(runtime, slice?.root));
+
+  if (roots.length > 0) {
+    const candidates = [path];
+    const resolved = realpathOf(runtime, path);
+    if (resolved !== null && resolved !== path) candidates.push(resolved);
+    let matched = null;
+    for (const candidate of candidates) {
+      for (const root of roots) {
+        if (fold(candidate) === fold(root)) return '';
+        if (fold(candidate).startsWith(`${fold(root)}/`)) {
+          path = candidate.slice(root.length + 1);
+          matched = root;
+          break;
+        }
+      }
+      if (matched !== null) break;
+    }
+    if (matched === null && isAbsolutePath(path)) throw outsideRoot(value, slice.root ?? roots[0]);
   } else if (isAbsolutePath(path)) {
     throw outsideRoot(value, null);
   }
-  path = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
-  if (path === '' || path === '.') return '';
-  if (path === '..' || path.startsWith('../')) throw outsideRoot(value, root);
-  return path;
+
+  // Collapse `.`, `//` and `..` once, so `app/../x` cannot pretend to be a prefix and `..` above
+  // the root is the same usage error as an absolute path outside it.
+  const segments = [];
+  for (const segment of path.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      if (segments.length === 0) throw outsideRoot(value, slice.root ?? roots[0]);
+      segments.pop();
+      continue;
+    }
+    segments.push(segment);
+  }
+  return segments.join('/');
 }
 
 function outsideRoot(value, root) {
@@ -159,12 +220,12 @@ function underPrefix(filePath, prefix) {
   return prefix === '' || filePath === prefix || filePath.startsWith(`${prefix}/`);
 }
 
-function worstFiles(slice, params) {
+function worstFiles(slice, params, runtime) {
   const metric = params.metric ?? 'score';
   if (!WORST_FILES_METRICS.includes(metric)) throw invalidParams(`unknown metric: ${metric}`);
   const n = params.n ?? 20;
   if (!Number.isInteger(n) || n < 1 || n > 1000) throw invalidParams(`n must be an integer in 1..1000, got ${n}`);
-  const prefix = normalisePath(slice, params.path);
+  const prefix = normalisePath(slice, params.path, runtime);
 
   const files = (slice.files ?? []).filter((file) => underPrefix(file.path, prefix));
   const working = { schema: slice.schema, files };
@@ -185,8 +246,8 @@ function cyclesPayload(slice) {
   return { total: groups.length, groups };
 }
 
-function duplicatesPayload(slice, params) {
-  const prefix = normalisePath(slice, params.path);
+function duplicatesPayload(slice, params, runtime) {
+  const prefix = normalisePath(slice, params.path, runtime);
   const pairs = (slice.clones ?? [])
     .filter((clone) => prefix === '' || underPrefix(clone.a.path, prefix) || underPrefix(clone.b.path, prefix))
     .map((clone) => ({
@@ -200,8 +261,8 @@ function duplicatesPayload(slice, params) {
 
 // One file, answered from the slice that is already in memory: no analyzer runs here, the
 // ranking is a pure function over the same records the other tools read.
-function fileReport(slice, params) {
-  const wanted = normalisePath(slice, params.path);
+function fileReport(slice, params, runtime) {
+  const wanted = normalisePath(slice, params.path, runtime);
   if (wanted === '') throw invalidParams('path must be a non-empty repository-relative string');
   const files = Array.isArray(slice.files) ? slice.files : [];
   const file = files.find((entry) => entry.path === wanted);
@@ -227,8 +288,8 @@ function fileReport(slice, params) {
 // The whole slice in one answer, including what was and was not measured: the analyzer table
 // carries the status and the reason of every registered analyzer, and `unmeasured_files`
 // counts, per field, how many records carry a null.
-function projectSummary(slice, params) {
-  const prefix = normalisePath(slice, params.path);
+function projectSummary(slice, params, runtime) {
+  const prefix = normalisePath(slice, params.path, runtime);
   const files = (Array.isArray(slice.files) ? slice.files : []).filter((file) => underPrefix(file.path, prefix));
   const byLanguage = {};
   const sums = { loc: 0, rloc: 0 };
@@ -267,8 +328,8 @@ const VALID_REPORTS = `valid reports: ${REPORTS.join(', ')}`;
 // Every file row, in path byte order exactly as metrics.ndjson writes it: no ranking wrapper
 // and no computed score, because the rows are the source and the caller can rank them itself.
 // `path` narrows it to a prefix.
-function allRows(slice, params) {
-  const prefix = normalisePath(slice, params.path);
+function allRows(slice, params, runtime) {
+  const prefix = normalisePath(slice, params.path, runtime);
   const rows = (Array.isArray(slice.files) ? slice.files : [])
     .filter((file) => underPrefix(file.path, prefix))
     .map((file) => recordOf(file));
@@ -278,7 +339,7 @@ function allRows(slice, params) {
 
 // The one tool, dispatched by its required `report` argument. Every payload keeps the shape
 // it had as a tool of its own, wrapped with `report` so a caller can tell them apart.
-function report(slice, args) {
+function report(slice, args, runtime) {
   const name = args.report;
   if (typeof name !== 'string' || !REPORTS.includes(name)) {
     throw invalidParams(`unknown report: ${typeof name === 'string' ? name : '(missing)'}; ${VALID_REPORTS}`);
@@ -294,16 +355,16 @@ function report(slice, args) {
   }
   if (name === 'file') {
     if (args.path === undefined) throw invalidParams(`report=file needs a path; ${VALID_REPORTS}`);
-    return { report: name, ...fileReport(slice, args) };
+    return { report: name, ...fileReport(slice, args, runtime) };
   }
-  if (name === 'files') return { report: name, ...worstFiles(slice, args) };
+  if (name === 'files') return { report: name, ...worstFiles(slice, args, runtime) };
   if (name === 'cycles') return { report: name, ...cyclesPayload(slice, args) };
-  if (name === 'duplicates') return { report: name, ...duplicatesPayload(slice, args) };
-  if (name === 'all') return { report: name, ...allRows(slice, args) };
-  return { report: name, ...projectSummary(slice, args) };
+  if (name === 'duplicates') return { report: name, ...duplicatesPayload(slice, args, runtime) };
+  if (name === 'all') return { report: name, ...allRows(slice, args, runtime) };
+  return { report: name, ...projectSummary(slice, args, runtime) };
 }
 
-function toolCall(slice, id, params) {
+function toolCall(slice, id, params, runtime) {
   if (params === null || typeof params !== 'object') throw invalidParams('params must be an object');
   const name = params.name;
   if (typeof name !== 'string') throw invalidParams('a tool call needs a tool name');
@@ -312,13 +373,13 @@ function toolCall(slice, id, params) {
 
   if (name !== 'codetriage') throw Object.assign(new Error(`unknown tool: ${name}`), { rpcCode: -32601 });
 
-  const payload = report(slice, args);
+  const payload = report(slice, args, runtime);
   return resultFrame(id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
 }
 
 // Answer one line. Returns a response object, or null when the line needs no answer
 // (a notification, or a request without an id).
-export function handleLine(slice, line) {
+export function handleLine(slice, line, runtime) {
   let message;
   try {
     message = JSON.parse(line);
@@ -342,7 +403,7 @@ export function handleLine(slice, line) {
     }
     if (method === 'ping') return resultFrame(id, {});
     if (method === 'tools/list') return resultFrame(id, { tools: TOOLS });
-    if (method === 'tools/call') return toolCall(slice, id, message.params);
+    if (method === 'tools/call') return toolCall(slice, id, message.params, runtime);
     return errorFrame(id, -32601, `unknown method: ${method}`);
   } catch (error) {
     if (error && error.rpcCode) return errorFrame(id, error.rpcCode, error.message, error.data);
@@ -361,7 +422,7 @@ export function handleLine(slice, line) {
 // probes: it runs once, after the answer to the first frame that is not `initialize`, which
 // is where every client sends `tools/list`. Firing it after `initialize` itself would put
 // its synchronous 150 ms between the two handshake answers and hand it to `tools/list`.
-export function serve(source, { input, output, onFirstAnswer }) {
+export function serve(source, { input, output, onFirstAnswer, runtime }) {
   const lazy = typeof source === 'function';
   let pending = null;
   const loadSlice = () => {
@@ -389,16 +450,16 @@ export function serve(source, { input, output, onFirstAnswer }) {
     const answer = async (line) => {
       const method = methodOf(line);
       if (!lazy) {
-        write(handleLine(source, line), method);
+        write(handleLine(source, line, runtime), method);
         return;
       }
       // tools/call is the only method that reads the slice; the rest are protocol-only.
       if (!wantsSlice(line)) {
-        write(handleLine(null, line), method);
+        write(handleLine(null, line, runtime), method);
         return;
       }
       try {
-        write(handleLine(await loadSlice(), line), method);
+        write(handleLine(await loadSlice(), line, runtime), method);
       } catch (error) {
         // The server stays alive: the failure is this call's answer, not the stream's end.
         write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`), method);

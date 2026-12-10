@@ -17,6 +17,15 @@ test('findPython is null when no interpreter answers', () => {
   assert.equal(findPython(makeRuntime({ python: {} }), '.'), null);
 });
 
+test('on a POSIX platform python3 is probed first, which is what macOS and Linux have', () => {
+  const runtime = { ...makeRuntime({ python: { python3: 0, python: 0 } }), sep: '/', platform: 'linux' };
+  const interpreter = findPython(runtime, '.');
+  assert.equal(interpreter.file, 'python3');
+  assert.equal(interpreter.prefix.length, 0);
+  assert.ok(runtime.calls[0].startsWith('python3 '), `the first probe is python3, got ${runtime.calls[0]}`);
+  assert.ok(runtime.calls.every((call) => !call.includes('where')), 'no Windows locator is run on POSIX');
+});
+
 test('hasLizard reflects the lizard probe', () => {
   const present = findPython(makeRuntime({ python: { py: 0 } }), '.');
   assert.equal(hasLizard(makeRuntime({ python: { py: 0 }, lizard: true }), present, '.'), true);
