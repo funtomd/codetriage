@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 120" role="img" aria-label="codetriage">
+  <style>
+    text { font-family: Inter, "Segoe UI", "Helvetica Neue", Arial, sans-serif; font-weight: 700; font-size: 84px; letter-spacing: -1.5px }
+    .code { fill: #F5F5F5 }
+    .triage { fill: #E0A100 }
+  </style>
+  <text x="8" y="90" textLength="470" lengthAdjust="spacingAndGlyphs"><tspan class="code">code</tspan><tspan class="triage">triage</tspan></text>
+  <g transform="translate(530 10)">
+    <rect width="100" height="100" rx="6" fill="#F5F5F5"/>
+    <g fill="#111111">
+      <rect x="18" y="32" width="55" height="9" rx="1"/>
+      <rect x="18" y="46" width="46" height="9" rx="1"/>
+      <rect x="18" y="60" width="37" height="9" rx="1"/>
+      <rect x="18" y="74" width="28" height="9" rx="1"/>
+    </g>
+    <rect x="18" y="18" width="64" height="9" rx="1" fill="#D79702"/>
+  </g>
+</svg>
