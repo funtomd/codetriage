@@ -44,6 +44,8 @@ ranking, nothing else.
    | `worst_files(metric?, n?, path?)` | top-n files by the composite score or a single metric, each record with its score, plus the weights, the total and the excluded count |
    | `cycles()` | cycle groups (kind `module`) with the member chain |
    | `duplicates(path?)` | clone pairs touching a path, with their line ranges |
+| `file_report(path)` | one file: its `metrics/v1` record, composite score, rank position, cycle group, and which fields were measured |
+| `project_summary()` | file count by language, summed loc and rloc, cycle and clone counts, the unmeasured count per field, and every analyzer with its status and reason |
 
 ## The analyzers
 
@@ -139,7 +141,7 @@ Python module) an agent can run with no daemon.
 
 ```sh
 codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]   # write metrics.ndjson + triage.html
-codetriage mcp   [path] [--config <file>]                                     # serve the three tools over stdio
+codetriage mcp   [path] [--config <file>]                                     # serve the five tools over stdio
 codetriage --help
 codetriage --version
 ```

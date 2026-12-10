@@ -5,6 +5,7 @@
 
 import pkg from '../../package.json' with { type: 'json' };
 import { rank } from '../core/rank.js';
+import { recordOf } from '../core/serialise.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2026-07-28'];
 const DEFAULT_PROTOCOL = '2025-06-18';
@@ -45,14 +46,55 @@ const TOOLS = [
     description: 'List clone pairs, optionally limited to a path prefix.',
     inputSchema: { type: 'object', properties: { path: { type: 'string' } }, additionalProperties: false },
   },
+  {
+    name: 'file_report',
+    description: 'Report one repository file: its metrics/v1 record, composite score, rank position, cycle group and which fields were measured.',
+    inputSchema: {
+      type: 'object',
+      properties: { path: { type: 'string' } },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'project_summary',
+    description: 'Summarise the slice: file count by language, summed loc and rloc, cycle and clone counts, and the analyzer table with its status and reason.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
 ];
 
-function invalidParams(message) {
-  return Object.assign(new Error(message), { rpcCode: -32602 });
+// The fields a record may carry as null when nobody measured them. `measured` answers the
+// one question a null cannot: was this field measured, or is the number unknown?
+const MEASURED_FIELDS = Object.freeze(['loc', 'rloc', 'dup_lines', 'in_cycle', 'complexity', 'logic_complexity', 'max_cx_per_fn', 'long_method']);
+
+function invalidParams(message, data) {
+  return Object.assign(new Error(message), { rpcCode: -32602, data });
 }
 
-function errorFrame(id, code, message) {
-  return { jsonrpc: '2.0', id: id ?? null, error: { code, message } };
+function unknownFile(path, files) {
+  return invalidParams(`unknown file: ${path}`, { closest: closestPaths(files, path) });
+}
+
+// Up to five paths worth trying: an exact case-folded hit first, then the same basename,
+// then the longest shared prefix. Deterministic, so a client can cache the answer.
+function closestPaths(files, wanted) {
+  const target = String(wanted).toLowerCase();
+  const baseOf = (value) => value.slice(value.lastIndexOf('/') + 1).toLowerCase();
+  const scored = files.map((file) => {
+    const candidate = file.path.toLowerCase();
+    let prefix = 0;
+    while (prefix < candidate.length && prefix < target.length && candidate[prefix] === target[prefix]) prefix += 1;
+    const score = (candidate === target ? 1e6 : 0) + (baseOf(file.path) === baseOf(target) ? 1e4 : 0) + prefix;
+    return { path: file.path, score };
+  });
+  scored.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return scored.slice(0, 5).map((entry) => entry.path);
+}
+
+function errorFrame(id, code, message, data) {
+  const error = { code, message };
+  if (data !== undefined) error.data = data;
+  return { jsonrpc: '2.0', id: id ?? null, error };
 }
 
 function resultFrame(id, result) {
@@ -103,6 +145,63 @@ function duplicatesPayload(slice, params) {
   return { total: pairs.length, pairs };
 }
 
+// One file, answered from the slice that is already in memory: no analyzer runs here, the
+// ranking is a pure function over the same records the other tools read.
+function fileReport(slice, params) {
+  if (typeof params.path !== 'string' || params.path === '') {
+    throw invalidParams('path must be a non-empty repository-relative string');
+  }
+  const files = Array.isArray(slice.files) ? slice.files : [];
+  const file = files.find((entry) => entry.path === params.path);
+  if (!file) throw unknownFile(params.path, files);
+
+  const ranking = rank({ schema: slice.schema, files });
+  const position = ranking.files.findIndex((entry) => entry.path === file.path);
+  const group = (slice.cycles ?? []).find((cycle) => Array.isArray(cycle.members) && cycle.members.includes(file.path));
+
+  const measured = {};
+  for (const field of MEASURED_FIELDS) measured[field] = file[field] !== null && file[field] !== undefined;
+
+  return {
+    path: file.path,
+    record: recordOf(file),
+    score: ranking.files[position]?.score ?? 0,
+    rank: { position: position + 1, of: files.length },
+    cycle: group ? { kind: group.kind, members: [...group.members] } : null,
+    measured,
+  };
+}
+
+// The whole slice in one answer, including what was and was not measured: the analyzer table
+// carries the status and the reason of every registered analyzer, and `unmeasured_files`
+// counts, per field, how many records carry a null.
+function projectSummary(slice) {
+  const files = Array.isArray(slice.files) ? slice.files : [];
+  const byLanguage = {};
+  const sums = { loc: 0, rloc: 0 };
+  const unmeasured = {};
+  for (const file of files) {
+    byLanguage[file.language] = (byLanguage[file.language] ?? 0) + 1;
+    for (const field of ['loc', 'rloc']) {
+      if (typeof file[field] === 'number') sums[field] += file[field];
+    }
+    for (const field of MEASURED_FIELDS) {
+      if (file[field] === null || file[field] === undefined) unmeasured[field] = (unmeasured[field] ?? 0) + 1;
+    }
+  }
+
+  return {
+    files: files.length,
+    by_language: byLanguage,
+    loc: sums.loc,
+    rloc: sums.rloc,
+    cycles: Array.isArray(slice.cycles) ? slice.cycles.length : 0,
+    clones: Array.isArray(slice.clones) ? slice.clones.length : 0,
+    unmeasured_files: unmeasured,
+    analyzers: (slice.meta?.analyzers ?? []).map((analyzer) => ({ id: analyzer.id, status: analyzer.status, reason: analyzer.reason ?? null })),
+  };
+}
+
 function toolCall(slice, id, params) {
   if (params === null || typeof params !== 'object') throw invalidParams('params must be an object');
   const name = params.name;
@@ -114,6 +213,8 @@ function toolCall(slice, id, params) {
   if (name === 'worst_files') payload = worstFiles(slice, args);
   else if (name === 'cycles') payload = cyclesPayload(slice, args);
   else if (name === 'duplicates') payload = duplicatesPayload(slice, args);
+  else if (name === 'file_report') payload = fileReport(slice, args);
+  else if (name === 'project_summary') payload = projectSummary(slice, args);
   else throw Object.assign(new Error(`unknown tool: ${name}`), { rpcCode: -32601 });
 
   return resultFrame(id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
@@ -148,7 +249,7 @@ export function handleLine(slice, line) {
     if (method === 'tools/call') return toolCall(slice, id, message.params);
     return errorFrame(id, -32601, `unknown method: ${method}`);
   } catch (error) {
-    if (error && error.rpcCode) return errorFrame(id, error.rpcCode, error.message);
+    if (error && error.rpcCode) return errorFrame(id, error.rpcCode, error.message, error.data);
     return errorFrame(id, -32603, 'internal error');
   }
 }

@@ -30,10 +30,10 @@ test('the initialized notification gets no answer', () => {
   assert.equal(call({ jsonrpc: '2.0', method: 'notifications/initialized' }), null);
 });
 
-test('tools/list returns exactly the three tools with a schema each', () => {
+test('tools/list returns the five documented tools with a schema each', () => {
   const frame = call({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const names = frame.result.tools.map((tool) => tool.name).sort();
-  assert.deepEqual(names, ['cycles', 'duplicates', 'worst_files']);
+  assert.deepEqual(names, ['cycles', 'duplicates', 'file_report', 'project_summary', 'worst_files']);
   for (const tool of frame.result.tools) {
     assert.ok(tool.description);
     assert.equal(tool.inputSchema.type, 'object');
@@ -101,4 +101,102 @@ test('a malformed line is -32700 and the next frame is still answered', async ()
   assert.equal(frames.length, 2, 'exactly two frames, nothing else on the stream');
   assert.equal(frames[0].error.code, -32700);
   assert.deepEqual(frames[1].result, {});
+});
+
+
+test('tools/list returns exactly the five tools with a schema each', () => {
+  const frame = call({ jsonrpc: '2.0', id: 20, method: 'tools/list' });
+  const names = frame.result.tools.map((tool) => tool.name).sort();
+  assert.deepEqual(names, ['cycles', 'duplicates', 'file_report', 'project_summary', 'worst_files']);
+  const report = frame.result.tools.find((tool) => tool.name === 'file_report');
+  assert.deepEqual(report.inputSchema.required, ['path'], 'path is required on file_report');
+  for (const tool of frame.result.tools) {
+    assert.ok(tool.description);
+    assert.equal(tool.inputSchema.type, 'object');
+  }
+});
+
+test('tools/call file_report answers the record, score, rank, cycle and measured flags', () => {
+  const payload = payloadOf(call({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'file_report', arguments: { path: 'src/a.ts' } } }));
+  assert.equal(payload.path, 'src/a.ts');
+  // the record is a canonical metrics/v1 row, including v
+  assert.deepEqual(payload.record, {
+    complexity: null,
+    dup_lines: 10,
+    in_cycle: true,
+    language: 'typescript',
+    loc: 100,
+    logic_complexity: null,
+    long_method: null,
+    max_cx_per_fn: null,
+    path: 'src/a.ts',
+    rloc: 90,
+    v: 1,
+  });
+  assert.ok(typeof payload.score === 'number' && payload.score > 0);
+  assert.deepEqual(payload.rank, { position: 1, of: 3 }, 'the ranking of the same slice in memory');
+  assert.deepEqual(payload.cycle, { kind: 'module', members: ['src/a.ts', 'src/b.ts'] });
+  assert.deepEqual(payload.measured, {
+    loc: true,
+    rloc: true,
+    dup_lines: true,
+    in_cycle: true,
+    complexity: false,
+    logic_complexity: false,
+    max_cx_per_fn: false,
+    long_method: false,
+  }, 'a null field is reported as unmeasured, so the agent never reads it as zero');
+});
+
+test('tools/call file_report on a file outside a cycle answers cycle: null', () => {
+  const payload = payloadOf(call({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'file_report', arguments: { path: 'src/c.py' } } }));
+  assert.equal(payload.cycle, null);
+  assert.equal(payload.record.in_cycle, null);
+  assert.equal(payload.measured.in_cycle, false);
+});
+
+test('tools/call file_report on an unknown path is a clear error with up to five closest paths', () => {
+  const frame = call({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'file_report', arguments: { path: 'src/nope.ts' } } });
+  assert.equal(frame.error.code, -32602);
+  assert.match(frame.error.message, /unknown file: src\/nope\.ts/);
+  assert.ok(Array.isArray(frame.error.data.closest));
+  assert.ok(frame.error.data.closest.length <= 5 && frame.error.data.closest.length > 0);
+  assert.ok(frame.error.data.closest.includes('src/a.ts'), 'the nearest paths are offered, not silence');
+});
+
+test('tools/call file_report without a path is invalid params', () => {
+  const frame = call({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'file_report', arguments: {} } });
+  assert.equal(frame.error.code, -32602);
+  assert.match(frame.error.message, /path/);
+});
+
+test('tools/call file_report keeps migrations null instead of zero', () => {
+  const withMigration = {
+    ...sampleSlice,
+    files: [
+      ...sampleSlice.files,
+      { path: 'migrations/001.ts', language: 'typescript', loc: 20, rloc: 18, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: false, dup_lines: 0 },
+    ],
+  };
+  const frame = handleLine(withMigration, JSON.stringify({ jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'file_report', arguments: { path: 'migrations/001.ts' } } }));
+  const payload = JSON.parse(frame.result.content[0].text);
+  assert.equal(payload.record.complexity, null);
+  assert.equal(payload.measured.complexity, false, 'unmeasured, not a measured zero');
+  assert.equal(payload.measured.loc, true);
+});
+
+test('tools/call project_summary answers counts, sums, cycles, clones and the analyzer table', () => {
+  const payload = payloadOf(call({ jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'project_summary', arguments: {} } }));
+  assert.equal(payload.files, 3);
+  assert.deepEqual(payload.by_language, { typescript: 2, python: 1 });
+  assert.equal(payload.loc, 450);
+  assert.equal(payload.rloc, 410);
+  assert.equal(payload.cycles, 1);
+  assert.equal(payload.clones, 1);
+  assert.deepEqual(payload.analyzers, [
+    { id: 'own/lines', status: 'ok', reason: null },
+    { id: 'own/cycles', status: 'ok', reason: null },
+  ]);
+  assert.equal(payload.unmeasured_files.complexity, 3, 'every record says how many were not measured');
+  assert.equal(payload.unmeasured_files.loc, undefined, 'a measured field is not listed');
 });
