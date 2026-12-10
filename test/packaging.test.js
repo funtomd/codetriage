@@ -17,7 +17,8 @@ test('the analyzers are real dependencies, not devDependencies or peers', () => 
   assert.equal(manifest.peerDependencies, undefined);
 });
 
-test('the manifest declares the bin, library export, engine floor, test and postinstall scripts', () => {
+test('the manifest declares the package name, bin, library export, engine floor, test and postinstall scripts', () => {
+  assert.equal(manifest.name, '@funtomd/codetriage', 'the published name, scoped to the owner organization');
   assert.equal(manifest.version, '0.1.0', 'the first release carries a real version');
   assert.equal(manifest.engines.node, '^22.12.0 || ^24 || >=26', 'the floor dependency-cruiser 18 and its commander actually allow');
   assert.equal(manifest.bin.codetriage, 'bin/codetriage.js');
@@ -36,6 +37,8 @@ test('the README dependency table has upstream links and no install command', ()
   for (const url of ['github.com/sverweij/dependency-cruiser', 'github.com/kucherenko/jscpd', 'github.com/terryyin/lizard', 'www.python.org']) {
     assert.ok(readme.includes(url), `README links ${url}`);
   }
+  assert.ok(readme.includes('npx @funtomd/codetriage'), 'the README shows the one runnable form of the scoped package');
+  assert.ok(!/npx codetriage/.test(readme), 'and never an unscoped npx command');
   assert.ok(!/npm i -D/i.test(readme), 'no `npm i -D` command in the README');
   assert.ok(!/npm install dependency-cruiser/i.test(readme), 'no tool install command in the README');
   assert.ok(!/pip install/i.test(readme), 'no `pip install` command in the README');
