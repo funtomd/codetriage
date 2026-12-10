@@ -22,12 +22,14 @@ jobs:
           cache: npm
       - run: npm ci
       - name: test
+        shell: bash
         run: |
           set -o pipefail
           node --test --test-reporter=tap 2>&1 | tee tap.log
       - name: surface a failing test
         if: failure()
+        shell: bash
         run: |
           grep -E '^not ok' tap.log | head -20 | while read -r line; do
             printf '::error title=failing test::%s\n' "$line"
-          done
+          done || true
