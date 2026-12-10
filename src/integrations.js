@@ -65,8 +65,10 @@ export const AGENTS = Object.freeze([
 // variable is set and the agent honours it, the agent's own home-relative directory otherwise.
 // The variable arrives through the env port, so a test sets it without touching the machine.
 export function configRoot(runtime, agent, home, env = {}) {
-  const xdg = env?.XDG_CONFIG_HOME;
-  if (agent.xdg && typeof xdg === 'string' && xdg.trim() !== '') return runtime.join(xdg.trim(), agent.xdg);
+  const xdg = typeof env?.XDG_CONFIG_HOME === 'string' ? env.XDG_CONFIG_HOME.trim() : '';
+  // The XDG spec says a relative value is not a base directory: it is ignored, not expanded.
+  const absolute = /^([A-Za-z]:[\\/]|\/)/.test(xdg);
+  if (agent.xdg && absolute) return runtime.join(xdg, agent.xdg);
   return runtime.join(home, ...agent.configDir);
 }
 

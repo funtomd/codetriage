@@ -143,6 +143,8 @@ function foldsCase(runtime) {
   return platform === 'win32' || platform === 'darwin';
 }
 
+const foldFor = (runtime) => (foldsCase(runtime) ? (text) => text.toLowerCase() : (text) => text);
+
 // One normaliser for every report that reads `path`. An absolute Windows path, an absolute POSIX
 // path, a path that already starts with the server root, backslashes, a leading `./` and a
 // trailing `/` all become a repository-relative POSIX prefix. The root itself, an empty string and
@@ -162,10 +164,11 @@ function normalisePath(slice, value, runtime) {
     // Without a home directory there is nothing to expand against: the form is a usage error, not
     // a prefix that silently matches no file.
     if (typeof home !== 'string' || home === '') throw invalidParams(`a ~ path needs a home directory: ${value}`);
-    path = posix(`${home}${path.slice(1)}`);
+    // A home of `/` must not turn `~/x` into `//x`.
+    path = posix(`${posix(home).replace(/\/+$/, '')}${path.slice(1)}`);
   }
 
-  const fold = foldsCase(runtime) ? (text) => text.toLowerCase() : (text) => text;
+  const fold = foldFor(runtime);
   const roots = [];
   const addRoot = (candidate) => {
     if (typeof candidate !== 'string' || candidate === '') return;
@@ -176,14 +179,20 @@ function normalisePath(slice, value, runtime) {
   addRoot(realpathOf(runtime, slice?.root));
 
   if (roots.length > 0) {
+    // Only an absolute path is resolved: `realpath` resolves a relative one against the server's
+    // own working directory, which is not the repository root and would hand back another subtree.
     const candidates = [path];
-    const resolved = realpathOf(runtime, path);
-    if (resolved !== null && resolved !== path) candidates.push(resolved);
+    if (isAbsolutePath(path)) {
+      const resolved = realpathOf(runtime, path);
+      if (resolved !== null && resolved !== path) candidates.push(resolved);
+    }
     let matched = null;
     for (const candidate of candidates) {
       for (const root of roots) {
         if (fold(candidate) === fold(root)) return '';
-        if (fold(candidate).startsWith(`${fold(root)}/`)) {
+        // Folding can change a string's length, so the tail is only cut when the head really is
+        // the root; otherwise this candidate is not a match at all.
+        if (fold(candidate).startsWith(`${fold(root)}/`) && fold(candidate.slice(0, root.length)) === fold(root)) {
           path = candidate.slice(root.length + 1);
           matched = root;
           break;
@@ -215,9 +224,15 @@ function outsideRoot(value, root) {
   return invalidParams(`path is outside the repository root: ${value}; the root is ${root ?? '(unknown)'}`);
 }
 
-// A prefix holds the file itself and everything under it: `app` never matches `app2/x.ts`.
-function underPrefix(filePath, prefix) {
-  return prefix === '' || filePath === prefix || filePath.startsWith(`${prefix}/`);
+// A prefix holds the file itself and everything under it: `app` never matches `app2/x.ts`. The
+// comparison folds case on a case-insensitive filesystem, so `APP` finds `app/x.ts` on macOS and
+// Windows and stays a miss on Linux.
+function underPrefix(filePath, prefix, runtime) {
+  if (prefix === '') return true;
+  const fold = foldFor(runtime);
+  const candidate = fold(filePath);
+  const wanted = fold(prefix);
+  return candidate === wanted || candidate.startsWith(`${wanted}/`);
 }
 
 function worstFiles(slice, params, runtime) {
@@ -227,7 +242,7 @@ function worstFiles(slice, params, runtime) {
   if (!Number.isInteger(n) || n < 1 || n > 1000) throw invalidParams(`n must be an integer in 1..1000, got ${n}`);
   const prefix = normalisePath(slice, params.path, runtime);
 
-  const files = (slice.files ?? []).filter((file) => underPrefix(file.path, prefix));
+  const files = (slice.files ?? []).filter((file) => underPrefix(file.path, prefix, runtime));
   const working = { schema: slice.schema, files };
   const ranked = metric === 'score' ? rank(working, { limit: n }) : rank(working, { metric, limit: n });
 
@@ -249,7 +264,7 @@ function cyclesPayload(slice) {
 function duplicatesPayload(slice, params, runtime) {
   const prefix = normalisePath(slice, params.path, runtime);
   const pairs = (slice.clones ?? [])
-    .filter((clone) => prefix === '' || underPrefix(clone.a.path, prefix) || underPrefix(clone.b.path, prefix))
+    .filter((clone) => prefix === '' || underPrefix(clone.a.path, prefix, runtime) || underPrefix(clone.b.path, prefix, runtime))
     .map((clone) => ({
       a: { path: clone.a.path, start: clone.a.start, end: clone.a.end },
       b: { path: clone.b.path, start: clone.b.start, end: clone.b.end },
@@ -290,7 +305,7 @@ function fileReport(slice, params, runtime) {
 // counts, per field, how many records carry a null.
 function projectSummary(slice, params, runtime) {
   const prefix = normalisePath(slice, params.path, runtime);
-  const files = (Array.isArray(slice.files) ? slice.files : []).filter((file) => underPrefix(file.path, prefix));
+  const files = (Array.isArray(slice.files) ? slice.files : []).filter((file) => underPrefix(file.path, prefix, runtime));
   const byLanguage = {};
   const sums = { loc: 0, rloc: 0 };
   const unmeasured = {};
@@ -305,9 +320,9 @@ function projectSummary(slice, params, runtime) {
   }
   // And the two structural counts, over the same subtree: a cycle group or a clone pair belongs
   // to it when any of its sides is under the prefix, which is what report=duplicates does too.
-  const cycles = (Array.isArray(slice.cycles) ? slice.cycles : []).filter((cycle) => prefix === '' || (cycle.members ?? []).some((member) => underPrefix(member, prefix)));
+  const cycles = (Array.isArray(slice.cycles) ? slice.cycles : []).filter((cycle) => prefix === '' || (cycle.members ?? []).some((member) => underPrefix(member, prefix, runtime)));
   const clones = (Array.isArray(slice.clones) ? slice.clones : []).filter(
-    (clone) => prefix === '' || underPrefix(clone.a?.path ?? '', prefix) || underPrefix(clone.b?.path ?? '', prefix),
+    (clone) => prefix === '' || underPrefix(clone.a?.path ?? '', prefix, runtime) || underPrefix(clone.b?.path ?? '', prefix, runtime),
   );
 
   return {
@@ -331,7 +346,7 @@ const VALID_REPORTS = `valid reports: ${REPORTS.join(', ')}`;
 function allRows(slice, params, runtime) {
   const prefix = normalisePath(slice, params.path, runtime);
   const rows = (Array.isArray(slice.files) ? slice.files : [])
-    .filter((file) => underPrefix(file.path, prefix))
+    .filter((file) => underPrefix(file.path, prefix, runtime))
     .map((file) => recordOf(file));
   rows.sort((a, b) => Buffer.compare(Buffer.from(a.path, 'utf8'), Buffer.from(b.path, 'utf8')));
   return { total: rows.length, rows };

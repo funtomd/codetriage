@@ -283,6 +283,11 @@ test('XDG_CONFIG_HOME relocates opencode and codex, and never Claude', () => {
   const plain = Object.fromEntries(fallback.map((entry) => [entry.label, entry]));
   assert.equal(slash(plain.opencode.configFile), 'C:/home/.config/opencode/opencode.jsonc');
   assert.equal(slash(plain.Codex.configFile), 'C:/home/.codex/config.toml');
+
+  // The XDG spec ignores a relative value, so a stray `XDG_CONFIG_HOME=relative` cannot move a
+  // configuration into the working directory.
+  const relative = Object.fromEntries(searchedPaths(runtime, { home: HOME, env: { XDG_CONFIG_HOME: 'config' } }).map((entry) => [entry.label, entry]));
+  assert.equal(slash(relative.opencode.configFile), 'C:/home/.config/opencode/opencode.jsonc');
 });
 
 test('the entry opencode is read from is the one XDG names, not the home default', () => {

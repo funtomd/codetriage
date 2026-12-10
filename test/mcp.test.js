@@ -339,6 +339,28 @@ test('no payload ever carries a backslash in a path', () => {
   }
 });
 
+test('a relative prefix is never resolved against the server working directory', () => {
+  // The gate's scenario: a server running from /repo/packages/x, a root of /repo, and a relative
+  // `src` that also exists under the working directory. realpath would hand back
+  // /repo/packages/x/src, which starts with the root and would silently become packages/x/src.
+  const cwdRuntime = { ...LINUX, realpath: (target) => (String(target) === 'src' ? '/repo/packages/x/src' : target) };
+  const slice = { ...rooted, root: '/repo' };
+  const payload = payloadOf(report({ report: 'summary', path: 'src' }, slice, cwdRuntime));
+  assert.equal(payload.scope, 'src', 'the relative prefix stays what the client sent');
+  const files = payloadOf(report({ report: 'files', n: 100, path: 'src' }, slice, cwdRuntime));
+  assert.deepEqual(files.files.map((file) => file.path).sort(), ['src/a.ts', 'src/b.ts', 'src/c.py']);
+});
+
+test('a case-insensitive filesystem answers APP for app, and a case-sensitive one does not', () => {
+  const APP = payloadOf(report({ report: 'summary', path: 'APP' }, rooted, WINDOWS));
+  assert.equal(APP.scope, 'APP', 'the scope is what was asked for');
+  assert.equal(APP.files, 1, 'NTFS folds, so app/DesktopSidebar.vue is found');
+  const onMac = payloadOf(report({ report: 'summary', path: '/private/tmp/app' }, { ...rooted, root: '/private/tmp' }, MACOS));
+  assert.equal(onMac.files, 1, 'APFS folds too');
+  const onLinux = payloadOf(report({ report: 'summary', path: 'APP' }, { ...rooted, root: '/home/user/repo' }, LINUX));
+  assert.equal(onLinux.files, 0, 'ext4 does not fold, so the same request is honestly empty');
+});
+
 test('a path that folds segments cannot pretend to be inside the repository', () => {
   const outside = report({ report: 'files', path: 'app/../../escape' }, rooted, WINDOWS);
   assert.equal(outside.error.code, -32602);
