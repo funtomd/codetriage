@@ -1,6 +1,6 @@
 {
   "name": "codetriage",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "One command turns a repository into a ranked list of files worth fixing first, and serves the same data to an agent over MCP.",
   "type": "module",
   "bin": {
@@ -12,25 +12,21 @@
   "files": [
     "bin",
     "src",
+    "scripts",
     "docs"
   ],
   "engines": {
-    "node": ">=20"
+    "node": "^22.12.0 || ^24 || >=26"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "postinstall": "node scripts/postinstall.js"
   },
-  "peerDependencies": {
-    "dependency-cruiser": ">=18",
-    "jscpd": ">=5"
-  },
-  "peerDependenciesMeta": {
-    "dependency-cruiser": {
-      "optional": true
-    },
-    "jscpd": {
-      "optional": true
-    }
+  "dependencies": {
+    "@vue/compiler-sfc": "^3.5.47",
+    "dependency-cruiser": "^18.9.1",
+    "jscpd": "^5.4.3",
+    "typescript": "^5.9.3"
   },
   "keywords": [
     "code-health",

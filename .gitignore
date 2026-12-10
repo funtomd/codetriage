@@ -39,3 +39,6 @@ specs/*/.run.jsonl
 
 # specifications are a planning artefact: they travel with the worktree, never committed
 specs/
+
+# pack artifacts
+*.tgz

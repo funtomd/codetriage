@@ -13,13 +13,21 @@ import analyzer from '../../src/adapters/jscpd/index.js';
 const root = fileURLToPath(new URL('../fixtures/dup-js', import.meta.url));
 const files = ['one.js', 'two.js'];
 
-function fakeRuntime({ binary = true, exec = { status: 0, stdout: '', stderr: '' }, report = '{"duplicates":[]}', throwOnRead = false } = {}) {
+function fakeRuntime({ binary = true, exec = { status: 0, stdout: '', stderr: '' }, report = '{"duplicates":[]}', throwOnRead = false, existing = null } = {}) {
+  const norm = (p) => String(p).replace(/\\/g, '/');
+  const calls = [];
   return {
     sep: '\\',
-    join: (...parts) => path.join(...parts),
-    exists: () => binary,
+    calls,
+    join: path.join,
+    dirname: (p) => path.dirname(p),
+    resolve: (p) => path.resolve(p),
+    exists: (p) => (existing ? existing.some((entry) => norm(entry) === norm(p)) : binary),
     mkdtemp: () => 'TMP',
-    execFile: () => exec,
+    execFile: (file) => {
+      calls.push(file);
+      return exec;
+    },
     readText: () => {
       if (throwOnRead) throw Object.assign(new Error('not found'), { code: 'ENOENT' });
       return report;
@@ -35,6 +43,24 @@ function context(runtime) {
 test('it carries the Analyzer shape and owns dup_lines', () => {
   assert.equal(analyzer.id, 'jscpd');
   assert.deepEqual(analyzer.provides, ['dup_lines']);
+});
+
+test('the binary is found in a hoisted node_modules above the package (B4)', async () => {
+  const ownRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const hoisted = path.join(path.resolve(ownRoot, '..'), 'node_modules', '.bin', 'jscpd.cmd');
+  const runtime = fakeRuntime({ existing: [hoisted], report: '{"duplicates":[]}' });
+  const result = await analyzer.run(context(runtime));
+  assert.equal(result.status, 'ok', JSON.stringify(result.warnings));
+  assert.equal(runtime.calls[0], hoisted, 'the hoisted binary was the one run');
+});
+
+test('the binary is found in the package\'s own node_modules too', async () => {
+  const ownRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const nested = path.join(ownRoot, 'node_modules', '.bin', 'jscpd.cmd');
+  const runtime = fakeRuntime({ existing: [nested], report: '{"duplicates":[]}' });
+  const result = await analyzer.run(context(runtime));
+  assert.equal(result.status, 'ok', JSON.stringify(result.warnings));
+  assert.equal(runtime.calls[0], nested, 'the nested binary was the one run');
 });
 
 test('a pair inside one file counts the union of its ranges once', async () => {

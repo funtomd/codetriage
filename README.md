@@ -47,29 +47,78 @@ ranking, nothing else.
 
 ## The analyzers
 
-Three ship inside the package and need no install (the last one only needs a Python interpreter):
+Four ship inside the package and need no install — `own/lizard` is the exception that only needs a Python
+interpreter with the `lizard` module, and its four fields stay `null` without one:
 
 | id | provides | languages |
 |---|---|---|
 | `own/lines` | `loc`, `rloc` | all four |
+| `own/lizard` | `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method` | typescript (`.ts`, `.mts`, `.cts`), tsx (`.tsx`, `.jsx`), javascript (`.js`, `.cjs`, `.mjs`), vue, python |
 | `own/cycles` | `in_cycle` | all four (a graph consumer) |
 | `own/python-imports` | the Python import graph | python |
 
-Two are **optional peer dependencies** the user installs:
+The two npm analyzers are **dependencies, installed with the package** — nothing to add by hand:
 
-| peer | provides | languages |
+| dependency | provides | languages |
 |---|---|---|
-| `dependency-cruiser` | the module graph | typescript, javascript, vue |
+| `dependency-cruiser` | the module graph | typescript, tsx, javascript, vue |
 | `jscpd` | `dup_lines` and the clone pairs | all four |
+
+What stays optional is Python 3 with lizard: only the four complexity fields depend on it, and a file whose
+extension no lizard reader owns (`.tsx`/`.jsx` need the tsx reader, `.mts`/`.cts` are named explicitly) comes
+back `null` with one warning — never a `0` that would read as "measured, no complexity".
+
+The four complexity fields `own/lizard` fills, per file:
+
+- `complexity` — **cyclomatic** complexity, the classic count: the sum of CCN over the file's functions;
+- `logic_complexity` — **cognitive** complexity, the scale Sonar thresholds are written on: the sum of CogC;
+- `max_cx_per_fn` — the highest **cyclomatic** complexity of any single function in the file (not a branch count and not a cognitive maximum);
+- `long_method` — how many functions are longer than 10 NLOC (strictly greater; the 10 is an owner decision, not lizard's `-L` default of 1000).
+
+`null` in any of them means "not measured"; `0` always means "measured, and genuinely zero". A file whose
+extension no lizard reader owns stays `null` with one warning naming it.
 
 The pagination is exactly the graph: `own/cycles` and any graph consumer run after the producers
 `dependency-cruiser` and `own/python-imports`.
 
+## External dependencies
+
+| tool | provides | repository |
+|---|---|---|
+| dependency-cruiser | import graph, cycles | https://github.com/sverweij/dependency-cruiser |
+| jscpd | duplicated lines, clone pairs | https://github.com/kucherenko/jscpd |
+| lizard | cyclomatic and cognitive complexity | https://github.com/terryyin/lizard |
+| Python 3 | runs lizard and the Python import scan | https://www.python.org/ |
+
+`dependency-cruiser` and `jscpd` are dependencies of this package — installing `codetriage` fetches them, so
+there is nothing to fetch by hand. So are the two transpilers the graph producer itself needs: `typescript`
+(it parses and resolves the TypeScript, including the `paths` aliases of the target's tsconfig) and
+`@vue/compiler-sfc` (without it every `.vue` module has no dependencies, so no Vue cycle is ever seen). The
+postinstall script then checks Python and lizard: when either is missing
+it prints what is missing, which fields that disables (`complexity`, `logic_complexity`, `max_cx_per_fn`,
+`long_method`) and the exact command about to run, then asks **Install now? [Y/n]** — on yes it installs Python
+with the platform's package manager (winget on Windows, brew on macOS, apt/dnf/pacman on Linux, never with
+`sudo`) and then lizard, and verifies both. In CI or a non-interactive shell it prints that summary and installs
+nothing. `codetriage setup` reruns this by hand after `--ignore-scripts` or a declined prompt; `codetriage doctor`
+is read-only. `CODETRIAGE_SKIP_SETUP=1` skips it; `CODETRIAGE_YES=1` answers yes without asking. When a tool
+stays absent its fields are `null` (never a failure) and a warning names it.
+
+`postinstall` is only an opportunistic hook. npm 11.19 and later do not run install scripts unless they are
+approved (`npm install-scripts approve codetriage`), so the same offer is made on the **first `slice` or `mcp`
+run** instead: silently when everything is present, and with the same block, question and per-platform install
+when something is missing. A decline is remembered under the cache directory (`codetriage/setup-declined`), so
+the question is asked once; delete that file or run `codetriage setup` to be asked again. Nothing depends on
+`postinstall` having run.
+
+CodeCharta and Sonar are deliberately not used — they need Java or a server; these stay a single binary (or a
+Python module) an agent can run with no daemon.
+
 ## Design rules
 
-- **Never re-analyse.** The external analyzers stay external (optional peers); the built-in ones are
-  small and self-contained. `dependency-cruiser` needs `typescript` (5.x) beside it to parse a TypeScript
-  tree, and a `tsconfig.json` for path aliases (`@/…`) to resolve.
+- **Never re-analyse.** The npm analyzers are dependencies (installed with the package), not peers, and they
+  stay external so their own releases can move; the built-in ones are small and self-contained.
+  `dependency-cruiser` needs `typescript` (5.x) and `@vue/compiler-sfc` beside it to parse a TypeScript or Vue
+  tree, and a `tsconfig.json`/`jsconfig.json` for path aliases (`@/…`) to resolve.
 - **Graceful absence, but not silent.** A missing, broken or slow analyzer yields `null` fields, a
   warning on stderr and a recorded status. The single exception is a **missing import graph for a
   language that has cyclable files**: `in_cycle` stays `null` and `slice` exits non-zero (the graph

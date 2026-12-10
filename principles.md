@@ -4,9 +4,13 @@ The rules this repository is judged against. Every rule carries a `Check:` line,
 without a check is advice an agent may ignore. `speclevel check` runs the mechanical ones; the review
 answers the others and cites the number.
 
-1. **Nothing of its own to install at runtime** — `codetriage` ships no runtime dependencies; the
-   analyzers it drives are peer dependencies the user installs when they want them.
-   Check: mechanical no-dependencies
+1. **Analyzers are vendored dependencies, not the user's job to install** — `dependency-cruiser` and
+   `jscpd` are declared `dependencies` and installed by our own postinstall, so one `npm install` brings
+   them and the user runs no analyzer-install command. The package still ships no analyzer code of its own:
+   the analyzers it drives stay external. This amends the former "no runtime dependencies" rule — the
+   dependencies are intentional and limited to the analyzers we vendor on purpose.
+   Check: review Do the declared `dependencies` stay limited to the analyzers we vendor on purpose, and
+   does the package still ship no analyzer code of its own?
 
 2. **Every specification carries a grilled decision log** — the questions, the answers given by the
    owner, and what each answer changed, written before the specification.

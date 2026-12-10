@@ -1,9 +1,12 @@
 // own/python-imports: the Python graph producer. It probes python3, python and the
-// Windows py -3 launcher in order, then runs the stdlib-only scan.py with -B -E -s
-// so nothing is written into the target. The candidate list travels on stdin as a
-// JSON array; the resolved edges come back as one JSON array per line.
+// Windows py -3 launcher through the shared detector, then runs the stdlib-only
+// scan.py with -B -E -s so nothing is written into the target. The candidate list
+// travels on stdin as a JSON array; the resolved edges come back as one JSON array
+// per line.
 
 import { fileURLToPath } from 'node:url';
+
+import { findPython } from '../../tools.js';
 
 export const id = 'own/python-imports';
 export const provides = [];
@@ -15,26 +18,12 @@ export function supports(language) {
 
 const SCAN = fileURLToPath(new URL('./scan.py', import.meta.url));
 
-const INTERPRETERS = [
-  { file: 'python3', prefix: [] },
-  { file: 'python', prefix: [] },
-  { file: 'py', prefix: ['-3'] },
-];
-
-function findInterpreter(runtime, root) {
-  for (const interpreter of INTERPRETERS) {
-    const probe = runtime.execFile(interpreter.file, [...interpreter.prefix, '--version'], { cwd: root });
-    if (probe.status === 0) return interpreter;
-  }
-  return null;
-}
-
 export async function run(context) {
   const { runtime, root } = context;
   const pythonFiles = context.files.filter((file) => file.endsWith('.py'));
   const wanted = new Set(pythonFiles);
 
-  const interpreter = findInterpreter(runtime, root);
+  const interpreter = findPython(runtime, root);
   if (!interpreter) {
     return {
       status: 'unavailable',
