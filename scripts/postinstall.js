@@ -10,11 +10,11 @@ import { pathToFileURL } from 'node:url';
 import { createRuntime } from '../src/core/runtime.js';
 import { runInstaller, askYesNo } from '../src/installer.js';
 
-export async function postinstall({ env = process.env, runtime = createRuntime(), root = process.cwd(), stdout = process.stdout, isTTY = Boolean(process.stdin.isTTY), platform = process.platform, ask } = {}) {
+export async function postinstall({ env = process.env, runtime = createRuntime(), root = process.cwd(), stdout = process.stdout, stdin = process.stdin, isTTY = Boolean(process.stdin.isTTY), platform = process.platform, ask } = {}) {
   if (env.CODETRIAGE_SKIP_SETUP === '1') return 0;
   try {
     const consent = ask ?? ((question) => askYesNo(question, stdout));
-    await runInstaller({ runtime, platform, env, isTTY, stdout, ask: consent, root, agents: true });
+    await runInstaller({ runtime, platform, env, isTTY, stdout, stdin, ask: consent, root, agents: true });
   } catch {
     // a postinstall that throws would fail the install; this one never does
   }

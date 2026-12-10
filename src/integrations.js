@@ -7,7 +7,8 @@
 // touches a real configuration.
 
 import os from 'node:os';
-import path from 'node:path';
+
+import { selectAgents } from './agents-select.js';
 
 export const SERVER_NAME = 'codetriage';
 
@@ -236,15 +237,21 @@ export function agentState(runtime, agent, options = {}) {
 
 // Register where it is absent; report where it differs or is already there. Returns one result
 // per agent and never throws: a failure is a result, because the run always exits 0.
+// `selection` (from the picker or `--agents`) narrows the targets to those ids and never falls
+// back to the opencode default: an agent the person left unchecked is not written to.
 export function registerAgents(runtime, options = {}) {
   const home = homeOf(runtime, options.home);
-  const detected = detectAgents(runtime, { home });
+  const detected = options.detected ?? detectAgents(runtime, { home });
   const found = detected.filter((entry) => entry.found);
 
   // Decision from grilling: with no agent found, the opencode integration is installed anyway
   // rather than failing, because it is the agent this house runs and the CLI reports its own
   // absence if it is not there.
-  const targets = found.length > 0 ? found : detected.filter((entry) => entry.agent.id === 'opencode');
+  const targets = Array.isArray(options.selection)
+    ? found.filter((entry) => options.selection.includes(entry.agent.id))
+    : found.length > 0
+      ? found
+      : detected.filter((entry) => entry.agent.id === 'opencode');
 
   return targets.map((entry) => {
     const before = agentState(runtime, entry.agent, { home, cwd: home });
@@ -280,11 +287,14 @@ function row(result) {
   return `${result.agent.label} (found via ${result.via}) — ${say()}`;
 }
 
-// The install-time step: print what was found, then register. Silent about failures it cannot
-// fix, never prompts, always returns 0. `dryRun` prints the plan without writing, which is what
-// CI and the skip switch get.
-export function installIntegrations({ runtime, env = {}, stdout, home, dryRun = false } = {}) {
+// The install-time step: print what was found, ask which agents should get the server when a
+// person is at the terminal, then register. Silent about failures it cannot fix, always returns
+// 0. `dryRun` prints the plan without writing, which is what CI and the skip switch get.
+// `agents` is either a list of ids (`--agents`, which skips the question) or absent, in which
+// case an interactive run asks and every other run keeps the old behaviour of taking them all.
+export async function installIntegrations({ runtime, env = {}, stdout, stderr = process.stderr, home, dryRun = false, isTTY = false, agents: chosen, select, stdin } = {}) {
   const write = (line) => stdout.write(`codetriage: ${line}\n`);
+  const note = (line) => stderr.write(`codetriage: ${line}\n`);
   const skipped = integrationsSkipped(env);
   const detected = detectAgents(runtime, { home });
   const found = detected.filter((entry) => entry.found);
@@ -294,7 +304,7 @@ export function installIntegrations({ runtime, env = {}, stdout, home, dryRun = 
     for (const entry of searchedPaths(runtime, { home })) {
       write(`  ${entry.label}: \`${entry.command} --version\` on PATH, or the directory ${entry.configDir}`);
     }
-    write('installing the opencode integration by default');
+    if (!Array.isArray(chosen)) write('installing the opencode integration by default');
   } else {
     for (const entry of detected) {
       write(`${entry.agent.label}: ${entry.found ? `found via ${entry.via}` : 'not found'}`);
@@ -310,7 +320,33 @@ export function installIntegrations({ runtime, env = {}, stdout, home, dryRun = 
     return { results: [], skipped: true };
   }
 
-  const results = registerAgents(runtime, { home });
+  let selection = Array.isArray(chosen) ? chosen : null;
+  if (selection === null) {
+    // The question needs a person at a terminal: a real TTY on stdin (not merely a caller's
+    // claim), no CI, and no CODETRIAGE_YES. Anything else keeps the old behaviour of taking
+    // every agent found, and says so on stderr so stdout stays what it always was.
+    if (isTTY && stdin?.isTTY === true && env.CI !== 'true' && env.CODETRIAGE_YES !== '1') {
+      const ask = select ?? selectAgents;
+      const picked = await ask({
+        items: found.map((entry) => ({ id: entry.agent.id, label: entry.agent.label, via: entry.via })),
+        stdin,
+        stdout,
+      });
+      if (picked.aborted) {
+        write('cancelled — no agent configuration was written');
+        return { results: [], skipped: false, aborted: true };
+      }
+      selection = picked.ids;
+    } else {
+      const why = env.CODETRIAGE_YES === '1' ? 'CODETRIAGE_YES=1' : 'stdin is not a TTY';
+      note(`no question (${why}) — every agent found is selected`);
+    }
+  }
+
+  const results = registerAgents(runtime, { home, detected, selection });
+  if (selection !== null && results.length === 0) {
+    write(selection.length === 0 ? 'nothing selected — no agent configuration was written' : 'no selected agent is installed on this machine — nothing was written');
+  }
   for (const result of results) write(row(result));
   return { results, skipped: false };
 }

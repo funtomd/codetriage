@@ -7,6 +7,9 @@ import path from 'node:path';
 
 import pkg from '../package.json' with { type: 'json' };
 import { CodetriageError, NoInputError, UsageError } from './errors.js';
+import { AGENTS } from './integrations.js';
+
+const AGENT_IDS = AGENTS.map((agent) => agent.id);
 
 const USAGE = `codetriage — rank the files of a repository worth fixing first
 
@@ -14,12 +17,13 @@ Usage:
   codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]
   codetriage mcp   [path] [--config <file>]
   codetriage doctor            # which analyzers are present and how to install the rest
-  codetriage setup             # install the optional Python complexity tool (lizard)
+  codetriage setup [--agents <id1,id2>]   # register the MCP server in the agents you pick
   codetriage --help
   codetriage --version
 
 path defaults to "." and --out defaults to path. The configuration file defaults to
-<path>/codetriage.config.json and is optional.`;
+<path>/codetriage.config.json and is optional. setup asks which detected agents should
+get the MCP server; --agents skips that question (valid ids: ${AGENT_IDS.join(', ')}).`;
 
 function takeValue(rest, index, flag) {
   const value = rest[index];
@@ -27,6 +31,18 @@ function takeValue(rest, index, flag) {
     throw new UsageError(`the ${flag} flag needs a value`);
   }
   return value;
+}
+
+// `--agents id1,id2` names the agents to register into, so the id list is a usage error's
+// business: an unknown id names the valid ones instead of silently writing nowhere.
+function parseAgentIds(value) {
+  const ids = value.split(',').map((id) => id.trim()).filter(Boolean);
+  if (ids.length === 0) throw new UsageError('the --agents flag needs at least one agent id');
+  const unknown = ids.filter((id) => !AGENT_IDS.includes(id));
+  if (unknown.length > 0) {
+    throw new UsageError(`unknown agent id: ${unknown.join(', ')}; the valid ids are ${AGENT_IDS.join(', ')}`);
+  }
+  return [...new Set(ids)];
 }
 
 // Turn argv into a parsed request, or throw a UsageError. Help and version short
@@ -44,8 +60,18 @@ export function parseArgs(argv) {
     throw new UsageError(`unknown subcommand: ${command}`);
   }
   if (command === 'doctor' || command === 'setup') {
-    if (rest.length) throw new UsageError(`the ${command} command takes no arguments`);
-    return { command, path: '.' };
+    let agents = null;
+    for (let i = 0; i < rest.length; i += 1) {
+      if (command === 'setup' && rest[i] === '--agents') {
+        agents = parseAgentIds(takeValue(rest, i + 1, '--agents'));
+        i += 1;
+      } else if (!rest[i].startsWith('-')) {
+        throw new UsageError(`the ${command} command takes no arguments`);
+      } else {
+        throw new UsageError(`unknown flag: ${rest[i]}`);
+      }
+    }
+    return { command, path: '.', agents };
   }
 
   let target = null;
@@ -139,6 +165,7 @@ export async function run(argv, deps = {}) {
       out: parsed.out,
       config: parsed.config,
       allowDegraded: parsed.allowDegraded,
+      agents: parsed.agents,
       stdout,
       stderr,
     });

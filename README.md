@@ -114,6 +114,15 @@ when something is missing. A decline is remembered under the cache directory (`c
 the question is asked once; delete that file or run `codetriage setup` to be asked again. Nothing depends on
 `postinstall` having run.
 
+The same `setup` run (and the postinstall hook when npm runs it) registers this package's MCP server in the
+coding agents it finds — opencode, Claude Code and Codex, each found by its command on `PATH` or its global
+config directory. On a terminal it lists them with a checkbox each, all checked, and asks which ones to keep:
+up/down or `k`/`j` move, `space` toggles, `a` toggles all, `enter` registers the checked ones, `ctrl+c` leaves
+nothing selected and writes nothing. `--agents opencode,codex` skips the question; without a TTY, in CI or with
+`CODETRIAGE_YES=1` the question is not asked and every agent found is registered, exactly as before. An agent
+that is already registered is reported and nothing is written; an entry a person wrote is reported and left
+alone; an agent left unchecked is never touched.
+
 CodeCharta and Sonar are deliberately not used — they need Java or a server; these stay a single binary (or a
 Python module) an agent can run with no daemon.
 

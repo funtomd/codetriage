@@ -62,13 +62,13 @@ test('with nothing installed it names every path and command it searched', () =>
   }
 });
 
-test('one run registers every agent found, with the exact server command', () => {
+test('one run registers every agent found, with the exact server command', async () => {
   const runtime = runtimeFor({
     path: { opencode: true, claude: true, codex: true },
     agents: { opencode: 'absent', claude: 'absent', codex: 'absent' },
   });
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
 
   assert.equal(result.skipped, false);
   assert.deepEqual(result.results.map((entry) => entry.action), ['registered', 'registered', 'registered']);
@@ -81,25 +81,25 @@ test('one run registers every agent found, with the exact server command', () =>
   }
 });
 
-test('the second run reports already registered and calls nothing', () => {
+test('the second run reports already registered and calls nothing', async () => {
   const runtime = runtimeFor({
     path: { opencode: true, claude: true, codex: true },
     agents: { opencode: 'ours', claude: 'ours', codex: 'ours' },
   });
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   assert.deepEqual(result.results.map((entry) => entry.action), ['already', 'already', 'already']);
   assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'no write on an idempotent run');
   assert.match(stdout.text, /already registered/);
 });
 
-test('an entry a person wrote is reported and left alone', () => {
+test('an entry a person wrote is reported and left alone', async () => {
   const runtime = runtimeFor({
     path: { opencode: true, claude: true, codex: true },
     agents: { opencode: 'absent', claude: 'different', codex: 'absent' },
   });
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   const claude = result.results.find((entry) => entry.agent.id === 'claude');
   assert.equal(claude.action, 'skipped');
   assert.match(claude.detail, /expected `npx -y @funtomd\/codetriage mcp`, found `node \/home\/me\/mine\.js`/);
@@ -107,7 +107,7 @@ test('an entry a person wrote is reported and left alone', () => {
   assert.match(stdout.text, /left alone/);
 });
 
-test('a global config that cannot be read is unknown, so nothing is written and the run still returns', () => {
+test('a global config that cannot be read is unknown, so nothing is written and the run still returns', async () => {
   const runtime = runtimeFor({
     path: { opencode: true },
     files: [OPENCODE_CONFIG_FILE],
@@ -116,7 +116,7 @@ test('a global config that cannot be read is unknown, so nothing is written and 
     },
   });
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   const opencode = result.results.find((entry) => entry.agent.id === 'opencode');
   assert.equal(opencode.action, 'skipped');
   assert.match(opencode.detail, /could not be read/);
@@ -140,7 +140,7 @@ test('an entry commented out in the JSONC reads absent, while a live one reads p
   assert.equal(agentState(live, AGENTS[0], { home: HOME }).state, 'present');
 });
 
-test('an entry nested with env and a command array reads present, so nothing is written', () => {
+test('an entry nested with env and a command array reads present, so nothing is written', async () => {
   // A real entry holds nested objects the old one-level regex could not cross, so it read absent
   // and setup ran `mcp add` on an entry that already existed.
   const runtime = runtimeFor({
@@ -151,13 +151,13 @@ test('an entry nested with env and a command array reads present, so nothing is 
   assert.equal(agentState(runtime, AGENTS[0], { home: HOME }).state, 'present');
 
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   const opencode = result.results.find((row) => row.agent.id === 'opencode');
   assert.equal(opencode.action, 'already');
   assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'an existing entry is never re-added');
 });
 
-test('a configuration that cannot be parsed is unknown with the parse error, and nothing is written', () => {
+test('a configuration that cannot be parsed is unknown with the parse error, and nothing is written', async () => {
   const runtime = runtimeFor({
     path: { opencode: true },
     files: [OPENCODE_CONFIG_FILE],
@@ -168,14 +168,14 @@ test('a configuration that cannot be parsed is unknown with the parse error, and
   assert.match(state.detail, /could not be parsed: ./);
 
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   const opencode = result.results.find((row) => row.agent.id === 'opencode');
   assert.equal(opencode.action, 'skipped');
   assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'a failed parse never causes a write');
   assert.match(stdout.text, /left alone/);
 });
 
-test('a genuinely absent entry reads absent and is registered', () => {
+test('a genuinely absent entry reads absent and is registered', async () => {
   const emptyConfig = '{\n  "mcp": { "servers": {} }\n}\n';
   const liveConfig = '{\n  "mcp": { "servers": { "codetriage": { "type": "local", "env": { "X": 1 }, "command": ["npx", "-y", "@funtomd/codetriage", "mcp"] } } }\n}\n';
   let runtime;
@@ -188,40 +188,40 @@ test('a genuinely absent entry reads absent and is registered', () => {
   assert.equal(agentState(runtime, AGENTS[0], { home: HOME }).state, 'absent');
 
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   const opencode = result.results.find((row) => row.agent.id === 'opencode');
   assert.equal(opencode.action, 'registered');
   assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 1, 'the absent entry is added once');
 });
 
-test('a list command that fails while printing text is unknown, not absent', () => {
+test('a list command that fails while printing text is unknown, not absent', async () => {
   const runtime = runtimeFor({
     path: { claude: true },
     agents: { claude: 'absent' },
     listRuns: { claude: { status: 1, stdout: 'Error: could not read the configuration file\n', stderr: '' } },
   });
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   const claude = result.results.find((entry) => entry.agent.id === 'claude');
   assert.equal(claude.action, 'skipped');
   assert.match(claude.detail, /exited with 1/);
   assert.ok(!runtime.calls.some((call) => call.includes('claude mcp add')), 'a failed list never causes a write');
 });
 
-test('with no agent found it prints the search and installs opencode by default', () => {
+test('with no agent found it prints the search and installs opencode by default', async () => {
   const runtime = runtimeFor({ agents: { opencode: 'absent' } });
   const stdout = sink();
-  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME });
   assert.ok(stdout.text.includes('no coding agent found on this machine'));
   assert.ok(stdout.text.includes('opencode') && stdout.text.includes('.claude') && stdout.text.includes('.codex'));
   assert.deepEqual(result.results.map((entry) => entry.agent.id), ['opencode'], 'opencode is the default, not a failure');
 });
 
-test('the skip switch, CI and the setup skip keep every configuration untouched', () => {
+test('the skip switch, CI and the setup skip keep every configuration untouched', async () => {
   for (const env of [{ CODETRIAGE_SKIP_AGENTS: '1' }, { CI: 'true' }, { CODETRIAGE_SKIP_SETUP: '1' }]) {
     const runtime = runtimeFor({ path: { opencode: true, claude: true, codex: true }, agents: { opencode: 'absent', claude: 'absent', codex: 'absent' } });
     const stdout = sink();
-    const result = installIntegrations({ runtime, env, stdout, home: HOME });
+    const result = await installIntegrations({ runtime, env, stdout, stderr: sink(), home: HOME });
     assert.equal(result.skipped, true, JSON.stringify(env));
     assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, JSON.stringify(env));
     assert.match(stdout.text, /skipped/);

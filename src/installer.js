@@ -197,7 +197,17 @@ export async function runInstaller(options = {}) {
   const code = await installAnalyzers(options);
   if (options.agents) {
     try {
-      installIntegrations({ runtime: options.runtime, env: options.env ?? {}, stdout: options.stdout, home: options.home });
+      await installIntegrations({
+        runtime: options.runtime,
+        env: options.env ?? {},
+        stdout: options.stdout,
+        stderr: options.stderr ?? process.stderr,
+        home: options.home,
+        isTTY: options.isTTY,
+        agents: options.agents,
+        select: options.select,
+        stdin: options.stdin,
+      });
     } catch (error) {
       // A vendor CLI that throws, a spawn that fails, an unreadable path: one line, never an exit code.
       options.stdout.write(`codetriage: agent integration failed: ${error?.message ?? error}\n`);
