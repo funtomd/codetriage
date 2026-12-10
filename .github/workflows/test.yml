@@ -7,7 +7,10 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # The adapter fakes model Windows paths (C:/ roots, .cmd binaries, sep '\\') while
+    # using the host path module, so a POSIX runner asserts the wrong semantics. Linux
+    # portability of those fakes is recorded debt, not a green badge.
+    runs-on: windows-latest
     strategy:
       matrix:
         node: [22, 24]
