@@ -33,6 +33,9 @@ const TOOLS = [
       'file for one path (record, score, rank, cycle, measured flags), cycles and duplicates for the two structural lists,',
       'all for an export of every file row as metrics/v1 defines it (no ranking, ~289 KB / 1439 rows and ~675 KB / 3090 rows',
       'on the two pilot repositories, so use it when you want to rank or process the whole set yourself).',
+      '`path` narrows summary, files, duplicates and all to one subtree and names one file for file; it takes a',
+      'repository-relative prefix, a path from the repository root, or an absolute path inside the root, with either slash,',
+      'and an answer that was narrowed says which subtree in `scope` (null means the whole repository).',
     ].join(' '),
     inputSchema: {
       type: 'object',
@@ -117,9 +120,43 @@ function methodOf(line) {
   return null;
 }
 
-function pathMatches(filePath, prefix) {
-  if (!prefix) return true;
-  return filePath === prefix || filePath.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`) || filePath.startsWith(prefix);
+function isAbsolutePath(value) {
+  return /^[A-Za-z]:\//.test(value) || value.startsWith('/');
+}
+
+// One normaliser for every report that reads `path`. An absolute Windows path, an absolute POSIX
+// path, a path that already starts with the server root, backslashes, a leading `./` and a
+// trailing `/` all become a repository-relative POSIX prefix. The root itself, an empty string and
+// `.` mean the whole repository, which is the empty prefix. A path outside the root is a usage
+// error that names the root, because a silently empty answer reads as "nothing to fix here".
+function normalisePath(slice, value) {
+  if (value === undefined) return '';
+  if (typeof value !== 'string') throw invalidParams('path must be a string');
+  let path = value.trim().replace(/\\/g, '/');
+  if (path === '' || path === '.' || path === './') return '';
+  const root = typeof slice?.root === 'string' && slice.root !== '' ? slice.root.replace(/\\/g, '/').replace(/\/+$/, '') : null;
+  if (root !== null) {
+    // Case-insensitive only where the filesystem is: a Windows root is, a POSIX one is not.
+    const fold = /^[A-Za-z]:\//.test(root) ? (text) => text.toLowerCase() : (text) => text;
+    if (fold(path) === fold(root)) return '';
+    if (fold(path).startsWith(`${fold(root)}/`)) path = path.slice(root.length + 1);
+    else if (isAbsolutePath(path)) throw outsideRoot(value, root);
+  } else if (isAbsolutePath(path)) {
+    throw outsideRoot(value, null);
+  }
+  path = path.replace(/^(\.\/)+/, '').replace(/\/+$/, '');
+  if (path === '' || path === '.') return '';
+  if (path === '..' || path.startsWith('../')) throw outsideRoot(value, root);
+  return path;
+}
+
+function outsideRoot(value, root) {
+  return invalidParams(`path is outside the repository root: ${value}; the root is ${root ?? '(unknown)'}`);
+}
+
+// A prefix holds the file itself and everything under it: `app` never matches `app2/x.ts`.
+function underPrefix(filePath, prefix) {
+  return prefix === '' || filePath === prefix || filePath.startsWith(`${prefix}/`);
 }
 
 function worstFiles(slice, params) {
@@ -127,9 +164,9 @@ function worstFiles(slice, params) {
   if (!WORST_FILES_METRICS.includes(metric)) throw invalidParams(`unknown metric: ${metric}`);
   const n = params.n ?? 20;
   if (!Number.isInteger(n) || n < 1 || n > 1000) throw invalidParams(`n must be an integer in 1..1000, got ${n}`);
-  if (params.path !== undefined && typeof params.path !== 'string') throw invalidParams('path must be a string');
+  const prefix = normalisePath(slice, params.path);
 
-  const files = (slice.files ?? []).filter((file) => pathMatches(file.path, params.path));
+  const files = (slice.files ?? []).filter((file) => underPrefix(file.path, prefix));
   const working = { schema: slice.schema, files };
   const ranked = metric === 'score' ? rank(working, { limit: n }) : rank(working, { metric, limit: n });
 
@@ -149,9 +186,9 @@ function cyclesPayload(slice) {
 }
 
 function duplicatesPayload(slice, params) {
-  if (params.path !== undefined && typeof params.path !== 'string') throw invalidParams('path must be a string');
+  const prefix = normalisePath(slice, params.path);
   const pairs = (slice.clones ?? [])
-    .filter((clone) => !params.path || pathMatches(clone.a.path, params.path) || pathMatches(clone.b.path, params.path))
+    .filter((clone) => prefix === '' || underPrefix(clone.a.path, prefix) || underPrefix(clone.b.path, prefix))
     .map((clone) => ({
       a: { path: clone.a.path, start: clone.a.start, end: clone.a.end },
       b: { path: clone.b.path, start: clone.b.start, end: clone.b.end },
@@ -164,12 +201,11 @@ function duplicatesPayload(slice, params) {
 // One file, answered from the slice that is already in memory: no analyzer runs here, the
 // ranking is a pure function over the same records the other tools read.
 function fileReport(slice, params) {
-  if (typeof params.path !== 'string' || params.path === '') {
-    throw invalidParams('path must be a non-empty repository-relative string');
-  }
+  const wanted = normalisePath(slice, params.path);
+  if (wanted === '') throw invalidParams('path must be a non-empty repository-relative string');
   const files = Array.isArray(slice.files) ? slice.files : [];
-  const file = files.find((entry) => entry.path === params.path);
-  if (!file) throw unknownFile(params.path, files);
+  const file = files.find((entry) => entry.path === wanted);
+  if (!file) throw unknownFile(wanted, files);
 
   const ranking = rank({ schema: slice.schema, files });
   const position = ranking.files.findIndex((entry) => entry.path === file.path);
@@ -191,8 +227,9 @@ function fileReport(slice, params) {
 // The whole slice in one answer, including what was and was not measured: the analyzer table
 // carries the status and the reason of every registered analyzer, and `unmeasured_files`
 // counts, per field, how many records carry a null.
-function projectSummary(slice) {
-  const files = Array.isArray(slice.files) ? slice.files : [];
+function projectSummary(slice, params) {
+  const prefix = normalisePath(slice, params.path);
+  const files = (Array.isArray(slice.files) ? slice.files : []).filter((file) => underPrefix(file.path, prefix));
   const byLanguage = {};
   const sums = { loc: 0, rloc: 0 };
   const unmeasured = {};
@@ -205,16 +242,23 @@ function projectSummary(slice) {
       if (file[field] === null || file[field] === undefined) unmeasured[field] = (unmeasured[field] ?? 0) + 1;
     }
   }
+  // And the two structural counts, over the same subtree: a cycle group or a clone pair belongs
+  // to it when any of its sides is under the prefix, which is what report=duplicates does too.
+  const cycles = (Array.isArray(slice.cycles) ? slice.cycles : []).filter((cycle) => prefix === '' || (cycle.members ?? []).some((member) => underPrefix(member, prefix)));
+  const clones = (Array.isArray(slice.clones) ? slice.clones : []).filter(
+    (clone) => prefix === '' || underPrefix(clone.a?.path ?? '', prefix) || underPrefix(clone.b?.path ?? '', prefix),
+  );
 
   return {
     files: files.length,
     by_language: byLanguage,
     loc: sums.loc,
     rloc: sums.rloc,
-    cycles: Array.isArray(slice.cycles) ? slice.cycles.length : 0,
-    clones: Array.isArray(slice.clones) ? slice.clones.length : 0,
+    cycles: cycles.length,
+    clones: clones.length,
     unmeasured_files: unmeasured,
     analyzers: (slice.meta?.analyzers ?? []).map((analyzer) => ({ id: analyzer.id, status: analyzer.status, reason: analyzer.reason ?? null })),
+    scope: prefix === '' ? null : prefix,
   };
 }
 
@@ -224,9 +268,9 @@ const VALID_REPORTS = `valid reports: ${REPORTS.join(', ')}`;
 // and no computed score, because the rows are the source and the caller can rank them itself.
 // `path` narrows it to a prefix.
 function allRows(slice, params) {
-  if (params.path !== undefined && typeof params.path !== 'string') throw invalidParams('path must be a string');
+  const prefix = normalisePath(slice, params.path);
   const rows = (Array.isArray(slice.files) ? slice.files : [])
-    .filter((file) => pathMatches(file.path, params.path))
+    .filter((file) => underPrefix(file.path, prefix))
     .map((file) => recordOf(file));
   rows.sort((a, b) => Buffer.compare(Buffer.from(a.path, 'utf8'), Buffer.from(b.path, 'utf8')));
   return { total: rows.length, rows };
@@ -240,11 +284,12 @@ function report(slice, args) {
     throw invalidParams(`unknown report: ${typeof name === 'string' ? name : '(missing)'}; ${VALID_REPORTS}`);
   }
   // An argument that the chosen report does not read is refused, so an agent learns the
-  // surface instead of silently losing the parameter it meant to use.
+  // surface instead of silently losing the parameter it meant to use. A report that reads no
+  // path at all is the only one that keeps that refusal for `path`: cycles.
   if (name !== 'files' && (args.metric !== undefined || args.n !== undefined)) {
     throw invalidParams(`metric and n apply to report=files, not report=${name}; ${VALID_REPORTS}`);
   }
-  if ((name === 'cycles' || name === 'summary') && args.path !== undefined) {
+  if (name === 'cycles' && args.path !== undefined) {
     throw invalidParams(`path does not apply to report=${name}; ${VALID_REPORTS}`);
   }
   if (name === 'file') {

@@ -241,6 +241,101 @@ test('a malformed line is -32700 and the next frame is still answered', async ()
   assert.deepEqual(frames[1].result, {});
 });
 
+// --- one normaliser for every report that reads `path` -------------------------------------
+// The owner reported three symptoms on a live session: an absolute Windows path matched nothing,
+// `.` matched one file, and summary refused the argument outright. Every form below is a case of
+// that report, so each one is pinned here rather than in a happy-path.
+
+const rooted = {
+  ...sampleSlice,
+  root: 'E:/repo',
+  files: [
+    ...sampleSlice.files,
+    { path: 'app/DesktopSidebar.vue', language: 'vue', loc: 120, rloc: 100, complexity: 8, logic_complexity: 5, max_cx_per_fn: 3, long_method: 0, in_cycle: false, dup_lines: 4 },
+    { path: 'app2/other.ts', language: 'typescript', loc: 10, rloc: 9, complexity: 1, logic_complexity: 1, max_cx_per_fn: 1, long_method: 0, in_cycle: false, dup_lines: 0 },
+  ],
+};
+
+test('the root itself, an empty path and . all mean the whole repository', () => {
+  const bare = payloadOf(report({ report: 'files', n: 100 }, rooted));
+  for (const path of ['E:/repo', 'e:\\repo\\', 'E:/repo/', '', '.', './']) {
+    const payload = payloadOf(report({ report: 'files', n: 100, path }, rooted));
+    assert.equal(payload.total, bare.total, `path ${JSON.stringify(path)} is the whole repository`);
+    assert.deepEqual(payload.files.map((file) => file.path), bare.files.map((file) => file.path));
+  }
+});
+
+test('one subtree answers the same whichever way its prefix is spelled', () => {
+  const expected = payloadOf(report({ report: 'files', n: 100, path: 'app' }, rooted));
+  assert.equal(expected.total, 1, 'app holds one file, and app2/ is a sibling that the prefix does not match');
+  assert.equal(expected.files[0].path, 'app/DesktopSidebar.vue');
+  for (const path of ['app/', './app', 'app', 'E:/repo/app', 'E:\\repo\\app\\']) {
+    const payload = payloadOf(report({ report: 'files', n: 100, path }, rooted));
+    assert.equal(payload.total, 1, `path ${JSON.stringify(path)} is the same subtree`);
+    assert.equal(payload.files[0].path, 'app/DesktopSidebar.vue');
+  }
+});
+
+test('report=all and report=duplicates apply the same normaliser to their prefix', () => {
+  const all = payloadOf(report({ report: 'all', path: 'E:/repo/src' }, rooted));
+  assert.equal(all.total, 3);
+  assert.ok(all.rows.every((row) => row.path.startsWith('src/')));
+  const pairs = payloadOf(report({ report: 'duplicates', path: 'E:\\repo\\src\\' }, rooted));
+  assert.equal(pairs.total, 1);
+  assert.deepEqual(pairs.pairs[0].a.path, 'src/a.ts');
+});
+
+test('report=file resolves an absolute or a root-prefixed path to the same record', () => {
+  const relative = payloadOf(report({ report: 'file', path: 'app/DesktopSidebar.vue' }, rooted));
+  for (const path of ['E:/repo/app/DesktopSidebar.vue', 'E:\\repo\\app\\DesktopSidebar.vue', './app/DesktopSidebar.vue', 'app/DesktopSidebar.vue/']) {
+    const payload = payloadOf(report({ report: 'file', path }, rooted));
+    assert.equal(payload.path, 'app/DesktopSidebar.vue', `path ${path} names the same file`);
+    assert.deepEqual(payload.record, relative.record);
+    assert.deepEqual(payload.rank, relative.rank);
+  }
+});
+
+test('report=summary accepts a path and says which subtree it counted', () => {
+  const whole = payloadOf(report({ report: 'summary' }, rooted));
+  assert.equal(whole.scope, null, 'no path is the whole repository');
+  assert.equal(whole.files, 5);
+  for (const path of ['E:/repo', 'E:\\repo\\', '.']) {
+    const payload = payloadOf(report({ report: 'summary', path }, rooted));
+    assert.deepEqual(payload, whole, `summary with ${JSON.stringify(path)} is summary with no path`);
+  }
+  const app = payloadOf(report({ report: 'summary', path: 'app' }, rooted));
+  assert.equal(app.scope, 'app');
+  assert.equal(app.files, 1);
+  assert.ok(app.files < whole.files);
+  assert.deepEqual(app.by_language, { vue: 1 });
+  assert.equal(app.loc, 120);
+  assert.equal(app.unmeasured_files.loc, undefined, 'the file under the prefix has a measured loc');
+  assert.deepEqual(app.analyzers, whole.analyzers, 'the analyzer table is the slice, not the subtree');
+  const absolute = payloadOf(report({ report: 'summary', path: 'E:/repo/app' }, rooted));
+  assert.deepEqual(absolute, app, 'an absolute subtree answers what the relative one answers');
+});
+
+test('a path outside the root is a usage error that names the root', () => {
+  for (const path of ['E:/elsewhere/x', 'F:\\repo\\app', '/abs/path', '../outside']) {
+    const frame = report({ report: 'files', path }, rooted);
+    assert.equal(frame.error.code, -32602, `path ${path} is refused`);
+    assert.match(frame.error.message, /outside the repository root/);
+    assert.ok(frame.error.message.includes('E:/repo'), `the message names the root: ${frame.error.message}`);
+  }
+});
+
+test('cycles still refuses a path, and metric is still refused outside files', () => {
+  assert.match(report({ report: 'cycles', path: 'src' }, rooted).error.message, /path does not apply/);
+  assert.match(report({ report: 'summary', metric: 'loc' }, rooted).error.message, /metric and n apply to report=files/);
+});
+
+test('the tool description names the path forms and the scope field', () => {
+  const frame = call({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
+  const { description } = frame.result.tools[0];
+  assert.match(description, /`path` narrows summary/);
+  assert.match(description, /scope/);
+});
+
 test('every report value answers over the stdio frame path', async () => {
   const input = new PassThrough();
   const output = new PassThrough();

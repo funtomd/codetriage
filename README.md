@@ -131,7 +131,7 @@ There is exactly one tool, `codetriage`, with a required `report` argument:
 
 | `report` | returns |
 |---|---|
-| `summary` | the project in one screen: files by language, summed `loc`/`rloc`, cycle and clone counts, how many files are unmeasured per field, every analyzer with its status and reason |
+| `summary` | the project — or, with `path`, one subtree of it — in one screen: files by language, summed `loc`/`rloc`, cycle and clone counts, how many files are unmeasured per field, every analyzer with its status and reason, and the `scope` the numbers were counted over (`null` for the whole repository) |
 | `files` | the worst files ranked, `n` at a time (`n` = 20 by default, 1–1000); `metric` picks the ranking field (`score` by default, or `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`); `path` narrows to a prefix. Each record carries the ranked value in `score`, plus the weights used, the total and the excluded count |
 | `file` | one file by `path`: its `metrics/v1` record, its score, its rank position, its cycle group, and a `measured` flag per nullable field. An unknown path is refused with up to five closest paths to try |
 | `cycles` | the cycle groups (`kind: "module"`) with their member chains |
@@ -140,6 +140,10 @@ There is exactly one tool, `codetriage`, with a required `report` argument:
 
 An argument the chosen report does not read (say `metric` on `report: "summary"`) is refused rather
 than ignored, so an agent learns the surface instead of silently losing the parameter it meant to use.
+
+`path` is read the same way by every report that takes it: `app`, `./app/`, `app\sub`,
+`E:/repo/app` and `/home/me/repo/app` all mean the same subtree, the root itself, `''` and `.` mean the
+whole repository, and a path outside the root is refused with the root named in the message.
 
 ## What you get
 

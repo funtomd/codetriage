@@ -145,6 +145,9 @@ export async function slice(runtime, root, options = {}) {
 
   return {
     schema: 'metrics/v1',
+    // The absolute root the paths are relative to: a consumer that receives a path from a person
+    // needs it to turn an absolute or a root-prefixed path back into a repository-relative one.
+    root: absoluteRoot,
     files: fileRecords,
     cycles: normalizedCycles,
     clones: normalizedClones,
