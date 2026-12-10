@@ -37,15 +37,17 @@ ranking, nothing else.
    the cycle groups and the clone pairs. One self-contained file: inline styles, no script, no network
    reference, no timestamp, no machine path.
 
-3. **MCP tools** (the primary interface), JSON-RPC 2.0 over stdio, one frame per line:
+3. **MCP tool** (the primary interface), JSON-RPC 2.0 over stdio, one frame per line. One tool, `codetriage`,
+   with a required `report` argument:
 
-   | tool | returns |
+   | `report` | returns |
    |---|---|
-   | `worst_files(metric?, n?, path?)` | top-n files by the composite score or a single metric, each record with its score, plus the weights, the total and the excluded count |
-   | `cycles()` | cycle groups (kind `module`) with the member chain |
-   | `duplicates(path?)` | clone pairs touching a path, with their line ranges |
-| `file_report(path)` | one file: its `metrics/v1` record, composite score, rank position, cycle group, and which fields were measured |
-| `project_summary()` | file count by language, summed loc and rloc, cycle and clone counts, the unmeasured count per field, and every analyzer with its status and reason |
+   | `summary` | the project in one screen: file count by language, summed loc and rloc, cycle and clone counts, the unmeasured count per field, and every analyzer with its status and reason |
+   | `files` (`metric?`, `n?`, `path?`) | the worst files by the composite score or a single metric, each record with its score, plus the weights, the total and the excluded count |
+   | `file` (`path`) | one file: its `metrics/v1` record, composite score, rank position, cycle group, and a measured flag per nullable field |
+   | `cycles` | cycle groups (kind `module`) with the member chain |
+   | `duplicates` (`path?`) | clone pairs touching a path, with their line ranges |
+   | `all` (`path?`) | every file row exactly as `metrics.ndjson` writes it — no score, no ranking — for an agent that ranks or processes the set itself (1439 rows ≈ 289 KB and 3090 rows ≈ 675 KB on the two pilot repositories) |
 
 ## The analyzers
 
@@ -92,7 +94,7 @@ The pagination is exactly the graph: `own/cycles` and any graph consumer run aft
 | lizard | cyclomatic and cognitive complexity | https://github.com/terryyin/lizard |
 | Python 3 | runs lizard and the Python import scan | https://www.python.org/ |
 
-`dependency-cruiser` and `jscpd` are dependencies of this package — installing `codetriage` fetches them, so
+`dependency-cruiser` and `jscpd` are dependencies of this package — installing `@funtomd/codetriage` fetches them, so
 there is nothing to fetch by hand. So are the two transpilers the graph producer itself needs: `typescript`
 (it parses and resolves the TypeScript, including the `paths` aliases of the target's tsconfig) and
 `@vue/compiler-sfc` (without it every `.vue` module has no dependencies, so no Vue cycle is ever seen). The
@@ -143,7 +145,7 @@ The package is `@funtomd/codetriage`; the command it installs is `codetriage`.
 
 ```sh
 npx @funtomd/codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]   # write metrics.ndjson + triage.html
-npx @funtomd/codetriage mcp   [path] [--config <file>]                                     # serve the five tools over stdio
+npx @funtomd/codetriage mcp   [path] [--config <file>]                                     # serve the one report tool over stdio
 npx @funtomd/codetriage --help
 npx @funtomd/codetriage --version
 

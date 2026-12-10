@@ -22,44 +22,29 @@ const WORST_FILES_METRICS = [
   'in_cycle',
 ];
 
+const REPORTS = Object.freeze(['files', 'file', 'cycles', 'duplicates', 'summary', 'all']);
+
 const TOOLS = [
   {
-    name: 'worst_files',
-    description: 'Rank repository files worst-first by the composite score or a single metric.',
+    name: 'codetriage',
+    description: [
+      'Report on the sliced repository. Pick what to report with the required `report` argument:',
+      'summary for the project in one screen (counts, sums, analyzers), files for the worst files only (ranked, capped by n),',
+      'file for one path (record, score, rank, cycle, measured flags), cycles and duplicates for the two structural lists,',
+      'all for an export of every file row as metrics/v1 defines it (no ranking, ~289 KB / 1439 rows and ~675 KB / 3090 rows',
+      'on the two pilot repositories, so use it when you want to rank or process the whole set yourself).',
+    ].join(' '),
     inputSchema: {
       type: 'object',
       properties: {
+        report: { type: 'string', enum: REPORTS },
+        path: { type: 'string' },
         metric: { type: 'string', enum: WORST_FILES_METRICS },
         n: { type: 'integer', minimum: 1, maximum: 1000 },
-        path: { type: 'string' },
       },
+      required: ['report'],
       additionalProperties: false,
     },
-  },
-  {
-    name: 'cycles',
-    description: 'List the import-cycle groups of the repository.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-  {
-    name: 'duplicates',
-    description: 'List clone pairs, optionally limited to a path prefix.',
-    inputSchema: { type: 'object', properties: { path: { type: 'string' } }, additionalProperties: false },
-  },
-  {
-    name: 'file_report',
-    description: 'Report one repository file: its metrics/v1 record, composite score, rank position, cycle group and which fields were measured.',
-    inputSchema: {
-      type: 'object',
-      properties: { path: { type: 'string' } },
-      required: ['path'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'project_summary',
-    description: 'Summarise the slice: file count by language, summed loc and rloc, cycle and clone counts, and the analyzer table with its status and reason.',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
 
@@ -202,6 +187,46 @@ function projectSummary(slice) {
   };
 }
 
+const VALID_REPORTS = `valid reports: ${REPORTS.join(', ')}`;
+
+// Every file row, in path byte order exactly as metrics.ndjson writes it: no ranking wrapper
+// and no computed score, because the rows are the source and the caller can rank them itself.
+// `path` narrows it to a prefix.
+function allRows(slice, params) {
+  if (params.path !== undefined && typeof params.path !== 'string') throw invalidParams('path must be a string');
+  const rows = (Array.isArray(slice.files) ? slice.files : [])
+    .filter((file) => pathMatches(file.path, params.path))
+    .map((file) => recordOf(file));
+  rows.sort((a, b) => Buffer.compare(Buffer.from(a.path, 'utf8'), Buffer.from(b.path, 'utf8')));
+  return { total: rows.length, rows };
+}
+
+// The one tool, dispatched by its required `report` argument. Every payload keeps the shape
+// it had as a tool of its own, wrapped with `report` so a caller can tell them apart.
+function report(slice, args) {
+  const name = args.report;
+  if (typeof name !== 'string' || !REPORTS.includes(name)) {
+    throw invalidParams(`unknown report: ${typeof name === 'string' ? name : '(missing)'}; ${VALID_REPORTS}`);
+  }
+  // An argument that the chosen report does not read is refused, so an agent learns the
+  // surface instead of silently losing the parameter it meant to use.
+  if (name !== 'files' && (args.metric !== undefined || args.n !== undefined)) {
+    throw invalidParams(`metric and n apply to report=files, not report=${name}; ${VALID_REPORTS}`);
+  }
+  if ((name === 'cycles' || name === 'summary') && args.path !== undefined) {
+    throw invalidParams(`path does not apply to report=${name}; ${VALID_REPORTS}`);
+  }
+  if (name === 'file') {
+    if (args.path === undefined) throw invalidParams(`report=file needs a path; ${VALID_REPORTS}`);
+    return { report: name, ...fileReport(slice, args) };
+  }
+  if (name === 'files') return { report: name, ...worstFiles(slice, args) };
+  if (name === 'cycles') return { report: name, ...cyclesPayload(slice, args) };
+  if (name === 'duplicates') return { report: name, ...duplicatesPayload(slice, args) };
+  if (name === 'all') return { report: name, ...allRows(slice, args) };
+  return { report: name, ...projectSummary(slice, args) };
+}
+
 function toolCall(slice, id, params) {
   if (params === null || typeof params !== 'object') throw invalidParams('params must be an object');
   const name = params.name;
@@ -209,14 +234,9 @@ function toolCall(slice, id, params) {
   const args = params.arguments ?? {};
   if (args === null || typeof args !== 'object' || Array.isArray(args)) throw invalidParams('arguments must be an object');
 
-  let payload;
-  if (name === 'worst_files') payload = worstFiles(slice, args);
-  else if (name === 'cycles') payload = cyclesPayload(slice, args);
-  else if (name === 'duplicates') payload = duplicatesPayload(slice, args);
-  else if (name === 'file_report') payload = fileReport(slice, args);
-  else if (name === 'project_summary') payload = projectSummary(slice, args);
-  else throw Object.assign(new Error(`unknown tool: ${name}`), { rpcCode: -32601 });
+  if (name !== 'codetriage') throw Object.assign(new Error(`unknown tool: ${name}`), { rpcCode: -32601 });
 
+  const payload = report(slice, args);
   return resultFrame(id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
 }
 
