@@ -56,6 +56,30 @@ test('an escape sequence split across two reads is held, not lost', () => {
   assert.deepEqual(decodeKeys(`${first.rest}B`).keys, ['down']);
 });
 
+test('a sequence we do not use is skipped whole, never read as the a key', () => {
+  // `ESC[2a` is cursor-forward: its final byte is the letter a, which must not toggle every box.
+  assert.deepEqual(decodeKeys('\x1b[2a').keys, []);
+  assert.deepEqual(decodeKeys('\x1b[1;2a').keys, []);
+  assert.deepEqual(decodeKeys('\x1b[3~').keys, [], 'delete');
+  assert.deepEqual(decodeKeys('\x1b[?25l').keys, [], 'the hide-cursor sequence this picker sends');
+  assert.deepEqual(decodeKeys('\x1b[200~').keys, [], 'bracketed paste start');
+  assert.deepEqual(decodeKeys('a').keys, ['all'], 'a bare a is still the key');
+  assert.deepEqual(decodeKeys('\x1b\u0003').keys, ['abort'], 'a half-sent sequence cannot swallow ctrl+c');
+});
+
+test('a cursor-forward sequence leaves the selection exactly as it was', async () => {
+  const stdin = fakeStdin();
+  const stdout = sink();
+  const pending = selectAgents({ items: ITEMS, stdin, stdout });
+
+  stdin.push('\x1b[2a');
+  assert.match(stdout.text, /\[x\] opencode/, 'nothing was unchecked');
+  assert.ok(!stdout.text.includes('[ ]'), 'every box is still checked');
+
+  stdin.push('\r');
+  assert.deepEqual(await pending, { ids: ['opencode', 'claude', 'codex'], aborted: false });
+});
+
 test('the reducer moves the cursor, toggles, and clears the selection on abort', () => {
   let state = createSelection(ITEMS);
   assert.deepEqual(state.checked, [true, true, true], 'everything starts checked');

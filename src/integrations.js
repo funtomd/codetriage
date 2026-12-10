@@ -377,10 +377,12 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
 
   let selection = Array.isArray(chosen) ? chosen : null;
   if (selection === null) {
-    // The question needs a person at a terminal: a real TTY on stdin (not merely a caller's
-    // claim), no CI, and no CODETRIAGE_YES. Anything else keeps the old behaviour of taking
-    // every agent found, and says so on stderr so stdout stays what it always was.
-    if (isTTY && stdin?.isTTY === true && env.CI !== 'true' && env.CODETRIAGE_YES !== '1') {
+    // The question needs something to check and a person at a terminal: a real TTY on stdin (not
+    // merely a caller's claim), no CI, and no CODETRIAGE_YES. Anything else keeps the old
+    // behaviour of taking every agent found, and says so on stderr so stdout stays what it always
+    // was. With nothing detected there is nothing to check, so opencode stays the default and the
+    // line printed above already said so.
+    if (found.length > 0 && isTTY && stdin?.isTTY === true && env.CI !== 'true' && env.CODETRIAGE_YES !== '1') {
       const ask = select ?? selectAgents;
       const picked = await ask({
         items: found.map((entry) => ({ id: entry.agent.id, label: entry.agent.label, via: entry.via })),
@@ -392,7 +394,7 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
         return { results: [], assets: [], skipped: false, aborted: true };
       }
       selection = picked.ids;
-    } else {
+    } else if (found.length > 0) {
       const why = env.CODETRIAGE_YES === '1' ? 'CODETRIAGE_YES=1' : 'stdin is not a TTY';
       note(`no question (${why}) — every agent found is selected`);
     }

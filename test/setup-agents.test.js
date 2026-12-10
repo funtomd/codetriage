@@ -189,6 +189,34 @@ test('a selected agent that is not installed gets nothing written', async () => 
   assert.match(stdout.text, /no selected agent is installed on this machine — nothing was written/);
 });
 
+test('with nothing detected a TTY registers the opencode default and never opens the picker', async () => {
+  // Nothing to check means no question: an empty list would answer "nothing selected", which
+  // registerAgents would honour as a deliberate choice and the documented default would be lost.
+  const runtime = runtimeFor({ agents: { opencode: 'absent' } });
+  const stdout = sink();
+  const stderr = sink();
+  let asked = 0;
+  const result = await installIntegrations({
+    runtime,
+    env: {},
+    stdout,
+    stderr,
+    home: HOME,
+    isTTY: true,
+    stdin: TTY,
+    select: async () => { asked += 1; return { ids: [], aborted: false }; },
+  });
+
+  assert.equal(asked, 0, 'the picker is never opened without a line to check');
+  assert.ok(stdout.text.includes('no coding agent found on this machine'));
+  assert.ok(stdout.text.includes('installing the opencode integration by default'));
+  assert.deepEqual(result.results.map((entry) => entry.agent.id), ['opencode'], 'opencode is registered, not nothing');
+  assert.ok(runtime.calls.some((call) => call.includes('opencode mcp add')), 'the default is written');
+  assert.equal(stdout.text.indexOf('\x1b'), -1, 'no frame is drawn');
+  assert.ok(!stdout.text.includes('nothing selected'), 'the run does not contradict its own default');
+  assert.equal(stderr.text, '', 'the stdout line already names the default');
+});
+
 test('setup passes the flag through, and an aborted picker is still exit 0', async () => {
   const installed = makeRuntime({ python: { py: 0 }, lizard: true, where: true, agents: { opencode: 'absent', claude: 'absent', codex: 'absent' } });
   const stdout = sink();

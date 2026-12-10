@@ -28,8 +28,10 @@ const SINGLE = new Map([
   ['j', 'down'],
 ]);
 
-// Raw stdin arrives in chunks that may split one escape sequence, so a trailing `ESC` or `ESC[`
-// is handed back as `rest` and prepended to the next chunk. Pure: same text, same answer.
+// Raw stdin arrives in chunks that may split one escape sequence, so an incomplete one is handed
+// back as `rest` and prepended to the next chunk. Pure: same text, same answer.
+const isFinal = (code) => code >= 0x40 && code <= 0x7e;
+
 export function decodeKeys(text) {
   const keys = [];
   let rest = '';
@@ -39,14 +41,22 @@ export function decodeKeys(text) {
       if (key) keys.push(key);
       continue;
     }
-    if (text.length - i < 3) {
+    const known = SEQUENCES.get(text.slice(i, i + 3));
+    if (known) {
+      keys.push(known);
+      i += 2;
+      continue;
+    }
+    // A sequence we do not use is skipped through its final byte (0x40-0x7E) and never read as a
+    // key: the `a` of a cursor-forward `ESC[2a` must not mean "select all". A control byte ends a
+    // malformed sequence and decoding resumes there, so a half-sent sequence cannot swallow Ctrl+C.
+    let end = text[i + 1] === '[' || text[i + 1] === 'O' ? i + 2 : i + 1;
+    while (end < text.length && text.charCodeAt(end) >= 0x20 && !isFinal(text.charCodeAt(end))) end += 1;
+    if (end >= text.length) {
       rest = text.slice(i);
       break;
     }
-    const key = SEQUENCES.get(text.slice(i, i + 3));
-    if (key) keys.push(key);
-    // Skip an escape sequence we do not use, so it never toggles anything by accident.
-    i += 2;
+    i = text.charCodeAt(end) < 0x20 ? end - 1 : end;
   }
   return { keys, rest };
 }
