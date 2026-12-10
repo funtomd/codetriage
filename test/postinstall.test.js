@@ -34,6 +34,8 @@ test('a fully installed machine reports present lines and prompts nothing', asyn
   assert.equal(code, 0);
   assert.match(stdout.text, /dependency-cruiser: present/);
   assert.match(stdout.text, /lizard: present/);
+  // The agent step runs here too: the skill lands beside the server entry on the postinstall path.
+  assert.match(stdout.text, /skill codetriage installed/);
 });
 
 test('it always resolves 0, even with nothing installed and no TTY', async () => {

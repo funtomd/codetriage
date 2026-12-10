@@ -42,7 +42,7 @@ function asked(select) {
   };
 }
 
-test('a run with no TTY prints exactly the bytes it printed before the question existed', async () => {
+test('a run with no TTY keeps the bytes it printed before the question existed', async () => {
   const runtime = runtimeFor(ALL_ABSENT);
   const stdout = sink();
   const stderr = sink();
@@ -55,17 +55,33 @@ test('a run with no TTY prints exactly the bytes it printed before the question 
     select: async () => { throw new Error('must not ask without a TTY'); },
   });
 
-  assert.equal(
-    stdout.text,
-    'codetriage: opencode: found via PATH\n'
-      + 'codetriage: Claude Code: found via PATH\n'
-      + 'codetriage: Codex: found via PATH\n'
-      + 'codetriage: opencode (found via PATH) — MCP tool registered: npx -y @funtomd/codetriage mcp\n'
-      + 'codetriage: Claude Code (found via PATH) — MCP tool registered: npx -y @funtomd/codetriage mcp\n'
-      + 'codetriage: Codex (found via PATH) — MCP tool registered: npx -y @funtomd/codetriage mcp\n',
-  );
+  // Captured from `main` at 33ef95b: the detection table and the registration rows come out in
+  // exactly that order, and the skill/command rows follow them; a run with no TTY renders no
+  // escape sequence, so the question leaves no mark in the stream.
+  const before = 'codetriage: opencode: found via PATH\n'
+    + 'codetriage: Claude Code: found via PATH\n'
+    + 'codetriage: Codex: found via PATH\n'
+    + 'codetriage: opencode (found via PATH) — MCP tool registered: npx -y @funtomd/codetriage mcp\n'
+    + 'codetriage: Claude Code (found via PATH) — MCP tool registered: npx -y @funtomd/codetriage mcp\n'
+    + 'codetriage: Codex (found via PATH) — MCP tool registered: npx -y @funtomd/codetriage mcp\n';
+  assert.ok(stdout.text.startsWith(before), `the MCP part is byte-identical: ${stdout.text}`);
+  assert.equal(stdout.text.indexOf('\x1b'), -1, 'no ANSI escape in a run with no TTY');
+
+  const assets = stdout.text
+    .slice(before.length)
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.replace(/^codetriage: /, '').split(' installed: ')[0]);
+  assert.deepEqual(assets, [
+    'opencode — skill codetriage',
+    'opencode — command /codetriage',
+    'Claude Code — skill codetriage',
+    'Codex — skill codetriage',
+  ]);
+
   assert.match(stderr.text, /no question \(stdin is not a TTY\) — every agent found is selected/);
   assert.equal(result.results.length, 3);
+  assert.equal(result.assets.length, 4);
 });
 
 test('CODETRIAGE_YES answers the agent question with every agent found', async () => {

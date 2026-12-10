@@ -1,0 +1,20 @@
+---
+name: codetriage
+description: Rank the files of a repository worth fixing first, through the codetriage MCP tool. Use when asked what to fix first, where the tech debt is, which files are duplicated, most complex or tangled in cycles, or for a code-health report over a repository or one file.
+---
+
+# codetriage
+
+The `codetriage` MCP server is registered for this agent. It serves one read-only tool,
+`codetriage`, over a report of the repository in the agent's working directory.
+
+Call the tool; never guess at numbers.
+
+1. If the request names a file, call the tool with `report: "file"` and `path` set to that
+   repository-relative path.
+2. Otherwise call `report: "summary"` first, then `report: "files"` with `n: 10`.
+3. `report: "cycles"` and `report: "duplicates"` are there when the request is about those, and
+   `path` narrows `report: "files"` to a prefix.
+4. Present what the tool returned — paths, scores, ranks and clone pairs — exactly as given.
+   Never invent a number, a rank or a file name, and never round a score to make a story.
+5. A field is `null` when its analyzer is absent: say so, and do not read `null` as zero.

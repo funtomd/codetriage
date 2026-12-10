@@ -123,6 +123,12 @@ nothing selected and writes nothing. `--agents opencode,codex` skips the questio
 that is already registered is reported and nothing is written; an entry a person wrote is reported and left
 alone; an agent left unchecked is never touched.
 
+Beside the server entry every selected agent gets a `codetriage` skill at `<config root>/skills/codetriage/SKILL.md`,
+so the agent knows to call the tool and how, and opencode also gets the slash command
+`~/.config/opencode/commands/codetriage.md` — that is `/codetriage` in its command list. Claude Code and Codex
+read the skill and have no command file here. The skill and the command follow the same rules as the server
+entry: created when absent, reported when already ours, reported and left alone when a person's file differs.
+
 CodeCharta and Sonar are deliberately not used — they need Java or a server; these stay a single binary (or a
 Python module) an agent can run with no daemon.
 

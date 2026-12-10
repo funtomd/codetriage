@@ -6,7 +6,9 @@
 // reported and left alone. Every command is a value the caller can inject, so a test never
 // touches a real configuration.
 
+import { readFileSync } from 'node:fs';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 import { selectAgents } from './agents-select.js';
 
@@ -287,6 +289,58 @@ function row(result) {
   return `${result.agent.label} (found via ${result.via}) — ${say()}`;
 }
 
+// What an agent picks the tool up from beside the server entry: one skill per agent, plus the
+// slash command only opencode discovers (`~/.config/opencode/commands/<name>.md`). Claude Code
+// and Codex read the skill and have no command directory on this version, so nothing is written
+// there. The text is bundled with the package, and read only when the step actually runs.
+const BUNDLED = Object.freeze({
+  skill: fileURLToPath(new URL('../assets/skills/codetriage/SKILL.md', import.meta.url)),
+  command: fileURLToPath(new URL('../assets/commands/codetriage.md', import.meta.url)),
+});
+
+const bundledText = (kind) => readFileSync(BUNDLED[kind], 'utf8');
+
+export function assetTargets(runtime, agent, home) {
+  const root = runtime.join(home, ...agent.configDir);
+  const targets = [{ kind: 'skill', label: `skill ${SERVER_NAME}`, path: runtime.join(root, 'skills', SERVER_NAME, 'SKILL.md') }];
+  if (agent.id === 'opencode') {
+    targets.push({ kind: 'command', label: `command /${SERVER_NAME}`, path: runtime.join(root, 'commands', `${SERVER_NAME}.md`) });
+  }
+  return targets;
+}
+
+// The same rules as the server entry: created when absent, byte-identical counts as ours,
+// a file that differs is reported and left alone, and nothing is ever removed.
+export function installAsset(runtime, target, text) {
+  if (runtime.exists(target.path)) {
+    let current;
+    try {
+      current = String(runtime.readText(target.path) ?? '');
+    } catch {
+      return { ...target, action: 'skipped', detail: `${target.path} could not be read` };
+    }
+    if (current === text) return { ...target, action: 'already', detail: target.path };
+    return { ...target, action: 'skipped', detail: `${target.path} differs` };
+  }
+  try {
+    runtime.mkdirp(runtime.dirname(target.path));
+    runtime.writeText(target.path, text);
+  } catch (error) {
+    return { ...target, action: 'failed', detail: `${target.path}: ${error?.message ?? error}` };
+  }
+  return { ...target, action: 'installed', detail: target.path };
+}
+
+function assetRow(agent, asset) {
+  const say = {
+    installed: () => `${asset.label} installed: ${asset.detail}`,
+    already: () => `${asset.label} already installed; nothing written (${asset.detail})`,
+    skipped: () => `${asset.label} left alone: ${asset.detail}`,
+    failed: () => `${asset.label} could not be installed: ${asset.detail}`,
+  }[asset.action];
+  return `${agent.label} — ${say()}`;
+}
+
 // The install-time step: print what was found, ask which agents should get the server when a
 // person is at the terminal, then register. Silent about failures it cannot fix, always returns
 // 0. `dryRun` prints the plan without writing, which is what CI and the skip switch get.
@@ -296,12 +350,13 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   const write = (line) => stdout.write(`codetriage: ${line}\n`);
   const note = (line) => stderr.write(`codetriage: ${line}\n`);
   const skipped = integrationsSkipped(env);
-  const detected = detectAgents(runtime, { home });
+  const resolvedHome = homeOf(runtime, home);
+  const detected = detectAgents(runtime, { home: resolvedHome });
   const found = detected.filter((entry) => entry.found);
 
   if (found.length === 0) {
     write('no coding agent found on this machine; searched:');
-    for (const entry of searchedPaths(runtime, { home })) {
+    for (const entry of searchedPaths(runtime, { home: resolvedHome })) {
       write(`  ${entry.label}: \`${entry.command} --version\` on PATH, or the directory ${entry.configDir}`);
     }
     if (!Array.isArray(chosen)) write('installing the opencode integration by default');
@@ -313,11 +368,11 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
 
   if (skipped) {
     write('agent integration skipped (CODETRIAGE_SKIP_AGENTS, CODETRIAGE_SKIP_SETUP or CI)');
-    return { results: [], skipped: true };
+    return { results: [], assets: [], skipped: true };
   }
   if (dryRun) {
     write('dry run: no agent configuration was written');
-    return { results: [], skipped: true };
+    return { results: [], assets: [], skipped: true };
   }
 
   let selection = Array.isArray(chosen) ? chosen : null;
@@ -334,7 +389,7 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
       });
       if (picked.aborted) {
         write('cancelled — no agent configuration was written');
-        return { results: [], skipped: false, aborted: true };
+        return { results: [], assets: [], skipped: false, aborted: true };
       }
       selection = picked.ids;
     } else {
@@ -343,12 +398,25 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
     }
   }
 
-  const results = registerAgents(runtime, { home, detected, selection });
+  const text = { skill: bundledText('skill'), command: bundledText('command') };
+  const results = registerAgents(runtime, { home: resolvedHome, detected, selection });
   if (selection !== null && results.length === 0) {
     write(selection.length === 0 ? 'nothing selected — no agent configuration was written' : 'no selected agent is installed on this machine — nothing was written');
   }
   for (const result of results) write(row(result));
-  return { results, skipped: false };
+
+  // The skill and the command land in the same step as the server entry, for the same agents:
+  // a registration that failed for the CLI leaves the agent's skill in place, because the skill
+  // is what a person sees in the agent, and reporting it is the point.
+  const assets = [];
+  for (const result of results) {
+    for (const target of assetTargets(runtime, result.agent, resolvedHome)) {
+      const asset = installAsset(runtime, target, text[target.kind]);
+      assets.push({ agent: result.agent.id, ...asset });
+      write(assetRow(result.agent, asset));
+    }
+  }
+  return { results, assets, skipped: false };
 }
 
 // What `doctor` says about each agent: found how, and whether the MCP tool is registered there.
