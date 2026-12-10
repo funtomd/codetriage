@@ -216,8 +216,10 @@ export async function run(context) {
     const cognitive = cognitiveSupported(runtime, interpreter, root, runtime.join(tmp, 'probe.ts'));
 
     // Every candidate handed to lizard is measured: a file with no functions is a
-    // measured zero, never null. When the cognitive column is missing, that field is null
-    // in every record instead of a zero that would claim a measurement.
+    // measured zero, never null. A copied `.mts`/`.cts` is the exception — an unmatched row
+    // and a file without functions cannot be told apart afterwards, so a copy with no
+    // matched row keeps no value at all. When the cognitive column is missing, that field
+    // is null in every record instead of a zero that would claim a measurement.
     const values = {};
     const unmeasured = new Map();
     const targets = [];
@@ -261,9 +263,10 @@ export async function run(context) {
 
     const rootPosix = toPosix(root).replace(/\/+$/, '');
     // The copy path comes back from lizard in whatever shape it echoes: exact, a different
-    // case, a relative path, or under the temp directory. Match the exact path, then the
-    // case-folded one, then the copy's unique basename; anything recognisably ours that
-    // still does not match is counted, and the files it belongs to stay null.
+    // case, a relative path, or under the temp directory. A real candidate always wins, so a
+    // file of the repository that happens to be named like a copy (`src/f1.ts`) can never
+    // receive a copy's numbers: the exact alias first (that is the copy), then the candidate
+    // the reported path names, and only then the copy's unique basename.
     const keyOf = (reported) => {
       const posix = toPosix(reported);
       const direct = alias.get(posix) ?? alias.get(posix.toLowerCase());
@@ -271,13 +274,15 @@ export async function run(context) {
         matched.add(direct);
         return direct;
       }
+      const candidate = normalise(reported, rootPosix);
+      if (candidate in values) return candidate;
       const base = posix.slice(posix.lastIndexOf('/') + 1).toLowerCase();
       const byBase = copyByBase.get(base);
       if (byBase) {
         matched.add(byBase);
         return byBase;
       }
-      return normalise(reported, rootPosix);
+      return candidate;
     };
 
     let rows = 0;
