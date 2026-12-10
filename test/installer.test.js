@@ -134,6 +134,24 @@ test('Linux apt is printed, never run with sudo', async () => {
   assert.match(stdout.text, /never runs sudo/);
 });
 
+test('a vendor CLI that throws is reported as one line and the run still returns 0', async () => {
+  // The registration step is the one whose failure is never the run's failure: an unexpected
+  // exception from a vendor CLI call, a spawn failure or a filesystem error must not turn
+  // `setup` or `postinstall` into a non-zero exit.
+  const runtime = makeRuntime({
+    python: { py: 0 },
+    lizard: true,
+    where: true,
+    agents: { opencode: 'absent', claude: 'absent', codex: 'absent' },
+    execThrows: (file) => /(opencode|claude|codex)$/.test(String(file).replace(/\.(exe|cmd|bat|ps1)$/i, '')),
+  });
+  const stdout = sink();
+  const code = await runInstaller({ runtime, platform: 'win32', env: {}, isTTY: false, stdout, agents: true });
+  assert.equal(code, 0, 'a throwing registration is still a successful run');
+  assert.match(stdout.text, /agent integration failed: spawn .*opencode ENOENT/);
+  assert.equal(stdout.text.split('\n').filter((line) => line.includes('agent integration failed')).length, 1, 'one line, not a stack');
+});
+
 // --- the offer on a first run (B5) -------------------------------------------------
 
 // Python present, lizard missing, both analyzers hoisted, all through the fake runtime.

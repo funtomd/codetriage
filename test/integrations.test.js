@@ -140,6 +140,60 @@ test('an entry commented out in the JSONC reads absent, while a live one reads p
   assert.equal(agentState(live, AGENTS[0], { home: HOME }).state, 'present');
 });
 
+test('an entry nested with env and a command array reads present, so nothing is written', () => {
+  // A real entry holds nested objects the old one-level regex could not cross, so it read absent
+  // and setup ran `mcp add` on an entry that already existed.
+  const runtime = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => '{\n  "mcp": { "servers": { "codetriage": { "type": "local", "env": { "X": 1 }, "command": ["npx", "-y", "@funtomd/codetriage", "mcp"] } } }\n}\n',
+  });
+  assert.equal(agentState(runtime, AGENTS[0], { home: HOME }).state, 'present');
+
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const opencode = result.results.find((row) => row.agent.id === 'opencode');
+  assert.equal(opencode.action, 'already');
+  assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'an existing entry is never re-added');
+});
+
+test('a configuration that cannot be parsed is unknown with the parse error, and nothing is written', () => {
+  const runtime = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => '{\n  "mcp": { "servers": { "codetriage": {\n',
+  });
+  const state = agentState(runtime, AGENTS[0], { home: HOME });
+  assert.equal(state.state, 'unknown', 'an unparseable file is not an empty file');
+  assert.match(state.detail, /could not be parsed: ./);
+
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const opencode = result.results.find((row) => row.agent.id === 'opencode');
+  assert.equal(opencode.action, 'skipped');
+  assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 0, 'a failed parse never causes a write');
+  assert.match(stdout.text, /left alone/);
+});
+
+test('a genuinely absent entry reads absent and is registered', () => {
+  const emptyConfig = '{\n  "mcp": { "servers": {} }\n}\n';
+  const liveConfig = '{\n  "mcp": { "servers": { "codetriage": { "type": "local", "env": { "X": 1 }, "command": ["npx", "-y", "@funtomd/codetriage", "mcp"] } } }\n}\n';
+  let runtime;
+  // The CLI writes the entry: the file is empty before the add and carries it afterwards.
+  runtime = runtimeFor({
+    path: { opencode: true },
+    files: [OPENCODE_CONFIG_FILE],
+    readText: () => (runtime.calls.some((call) => call.includes('mcp add')) ? liveConfig : emptyConfig),
+  });
+  assert.equal(agentState(runtime, AGENTS[0], { home: HOME }).state, 'absent');
+
+  const stdout = sink();
+  const result = installIntegrations({ runtime, env: {}, stdout, home: HOME });
+  const opencode = result.results.find((row) => row.agent.id === 'opencode');
+  assert.equal(opencode.action, 'registered');
+  assert.equal(runtime.calls.filter((call) => call.includes('mcp add')).length, 1, 'the absent entry is added once');
+});
+
 test('a list command that fails while printing text is unknown, not absent', () => {
   const runtime = runtimeFor({
     path: { claude: true },
