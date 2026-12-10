@@ -11,10 +11,13 @@ The `codetriage` MCP server is registered for this agent. It serves one read-onl
 Call the tool; never guess at numbers.
 
 1. If the request names a file, call the tool with `report: "file"` and `path` set to that
-   repository-relative path.
+   repository-relative path. When the question is how to untangle a cycle, call
+   `report: "deps"` with the same path: it returns the whole group, its edges and the cuts
+   ranked by effect.
 2. Otherwise call `report: "summary"` first, then `report: "files"` with `n: 10`.
-3. `report: "cycles"` and `report: "duplicates"` are there when the request is about those, and
-   `path` narrows `report: "files"` to a prefix.
+3. `report: "cycles"` answers with each group's members, edges, cuts and external importer
+   counts, and `report: "duplicates"` when the request is about those; `path` narrows
+   `report: "files"` to a prefix.
 4. Present what the tool returned — paths, scores, ranks and clone pairs — exactly as given.
    Never invent a number, a rank or a file name, and never round a score to make a story.
 5. A field is `null` when its analyzer is absent: say so, and do not read `null` as zero.

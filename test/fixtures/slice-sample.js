@@ -1,6 +1,14 @@
 // A handful of files in memory, shared by the ranker, serializer, page and server
 // tests. The files are deliberately out of path order so a test can prove the
-// writer sorts them.
+// writer sorts them. The cycle is built by the same helper the slice uses, so its id,
+// edges and cuts are the ones a real slice carries.
+
+import { enrichCycleGroup } from '../../src/core/graph.js';
+
+const edges = [
+  ['src/a.ts', 'src/b.ts'],
+  ['src/b.ts', 'src/a.ts'],
+];
 
 export const sampleSlice = {
   schema: 'metrics/v1',
@@ -42,7 +50,8 @@ export const sampleSlice = {
       dup_lines: null,
     },
   ],
-  cycles: [{ kind: 'module', members: ['src/a.ts', 'src/b.ts'] }],
+  cycles: [enrichCycleGroup('module', ['src/a.ts', 'src/b.ts'], edges)],
+  edges,
   clones: [{ a: { path: 'src/a.ts', start: 1, end: 10 }, b: { path: 'src/b.ts', start: 5, end: 14 }, lines: 10, tokens: 80 }],
   meta: {
     analyzers: [
