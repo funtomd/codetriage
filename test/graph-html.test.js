@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import pkg from '../package.json' with { type: 'json' };
 
 import { render } from '../src/consumers/graph-html.js';
+import { handleLine } from '../src/consumers/mcp.js';
 import { enrichCycleGroup } from '../src/core/graph.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
 import { loadPage } from './fixtures/dom-shim.js';
@@ -114,6 +115,78 @@ test('the module and area levels are folded from the payload, not shipped twice'
   assert.equal(data.modules[data.fileModule[at('src/modules/alpha/a.ts')]], 'src/modules/alpha');
   assert.equal(data.areas[data.fileArea[at('src/modules/alpha/a.ts')]], 'src/modules');
   assert.equal(data.areas[data.fileArea[at('src/core/util.ts')]], 'src/core');
+});
+
+// The page used to fold folders itself (its own dirOf/headOf), so a key it grouped by
+// could drift from the one report=group answers. It now groups on the fold core/fold.js
+// produced, and this reads the keys the module level actually draws.
+const foldSlice = {
+  schema: 'metrics/v1',
+  files: ['src/core/a.ts', 'src/app/b.ts', 'src/app/deep/c.ts', 'lib/d.ts'].map((p) => ({
+    path: p,
+    language: 'typescript',
+    loc: 10,
+    rloc: 8,
+    dup_lines: null,
+    in_cycle: false,
+    complexity: null,
+    logic_complexity: null,
+    long_method: null,
+    max_cx_per_fn: null,
+  })),
+  edges: [['src/core/a.ts', 'src/app/b.ts']],
+  cycles: [],
+  clones: [],
+};
+
+// The folder keys the page drew, read off the nodes it appended.
+function drawnKeys(page) {
+  const keys = [];
+  const walk = (node) => {
+    if (node.attrs && node.attrs['data-key'] !== undefined) keys.push(node.attrs['data-key']);
+    (node.childNodes || []).forEach(walk);
+  };
+  walk(page.document.getElementById('vp'));
+  return keys.sort();
+}
+
+test('the module level groups a file under the key report=group answers', () => {
+  const page = loadPage(render(foldSlice));
+  page.clickTab('modules');
+
+  const frame = handleLine(
+    foldSlice,
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'codetriage', arguments: { report: 'group', by: 'module' } } }),
+  );
+  const groupKeys = JSON.parse(frame.result.content[0].text).groups.map((group) => group.key).sort();
+
+  assert.deepEqual(drawnKeys(page), ['lib', 'src/app', 'src/app/deep', 'src/core'], 'the page folds on three segments');
+  assert.deepEqual(drawnKeys(page), groupKeys, 'the page and report=group name the same modules');
+});
+
+test('the module level keeps two same-named modules folders apart', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: ['src/modules/foo/d.ts', 'lib/modules/foo/e.ts'].map((path) => ({
+      path,
+      language: 'typescript',
+      loc: 10,
+      rloc: 8,
+      dup_lines: null,
+      in_cycle: false,
+      complexity: null,
+      logic_complexity: null,
+      long_method: null,
+      max_cx_per_fn: null,
+    })),
+    edges: [],
+    cycles: [],
+    clones: [],
+  };
+  const page = loadPage(render(slice));
+  page.clickTab('modules');
+
+  assert.deepEqual(drawnKeys(page), ['lib/modules/foo', 'src/modules/foo'], 'two nodes, keyed by the full path');
 });
 
 test('an edge that closes a cycle is flagged, an ordinary import is not', () => {

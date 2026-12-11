@@ -6,7 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,6 +58,7 @@ test('the library output equals metrics.ndjson the command writes, and the targe
     assert.equal(code, 0);
     assert.ok(existsSync(path.join(out, 'metrics.ndjson')), 'the machine artifact is written');
     assert.ok(existsSync(path.join(out, 'triage.html')), 'the one human page is written');
+    assert.ok(existsSync(path.join(out, 'report.md')), 'the ready-made tables are written');
     assert.ok(!existsSync(path.join(out, 'graph.html')), 'the page is one document, not two');
 
     const written = readFileSync(path.join(out, 'metrics.ndjson'), 'utf8');
@@ -222,6 +223,73 @@ test('the slice command makes the install offer before it assembles (B5)', async
     assert.equal(contexts[0].root, dir, 'against the scanned repository');
     assert.equal(contexts[0].isTTY, true);
   } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+// The default keeps the repository root clean: with no --out, the artifacts go to
+// ./.codetriage beside the invocation, and the summary names that directory.
+test('a bare slice writes into ./.codetriage beside the invocation, not into the analysed root', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  const cwd = mkdtempSync(path.join(tmpdir(), 'ct-cwd-'));
+  try {
+    const stderr = { text: '', write(chunk) { this.text += chunk; } };
+    const code = await sliceCommand({ path: dir, cwd, config: path.join(dir, 'none.json'), analyzers: [lines], stderr, env: { CODETRIAGE_SKIP_SETUP: '1' } });
+    assert.equal(code, 0);
+    for (const artifact of ['metrics.ndjson', 'triage.html', 'report.md']) {
+      assert.ok(existsSync(path.join(cwd, '.codetriage', artifact)), `${artifact} lands in ./.codetriage`);
+    }
+    assert.ok(!existsSync(path.join(dir, 'metrics.ndjson')), 'the analysed root gains no artifact');
+    assert.match(stderr.text, /written to \.codetriage in \d+ ms/, 'the summary names the directory it wrote to');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('an explicit --out still wins over ./.codetriage', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  const cwd = mkdtempSync(path.join(tmpdir(), 'ct-cwd-'));
+  const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
+  try {
+    const stderr = { text: '', write(chunk) { this.text += chunk; } };
+    const code = await sliceCommand({ path: dir, cwd, out, config: path.join(dir, 'none.json'), analyzers: [lines], stderr, env: { CODETRIAGE_SKIP_SETUP: '1' } });
+    assert.equal(code, 0);
+    assert.ok(existsSync(path.join(out, 'metrics.ndjson')), 'the named directory is used');
+    assert.ok(!existsSync(path.join(cwd, '.codetriage')), 'the default directory is not created beside it');
+    assert.ok(stderr.text.includes(`written to ${out}`), 'the summary names the directory it used');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+// An agent runs slice itself, inside someone's repository: the artifacts directory ignores
+// itself, so a fresh `.codetriage/` never appears in their `git status` and their own
+// .gitignore is not edited. Written once, when absent, and counted in no summary.
+test('the artifacts directory ignores itself, and a .gitignore already there is left alone', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  const cwd = mkdtempSync(path.join(tmpdir(), 'ct-cwd-'));
+  const stderr = { text: '', write(chunk) { this.text += chunk; } };
+  const run = (options) => sliceCommand({ path: dir, cwd, config: path.join(dir, 'none.json'), analyzers: [lines], stderr, env: { CODETRIAGE_SKIP_SETUP: '1' }, ...options });
+  const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
+  try {
+    assert.equal(await run({}), 0);
+    const ignore = path.join(cwd, '.codetriage', '.gitignore');
+    assert.equal(readFileSync(ignore, 'utf8'), '*\n', 'the directory ignores itself with the single line *');
+    assert.ok(stderr.text.includes('1 files, 0 cycles, 0 clone pairs written to .codetriage'), `the summary counts the analysed files, not the ignored file: ${stderr.text}`);
+
+    // A second run must not write it again: a timestamp from 2001 proves nothing touched it.
+    const then = new Date('2001-02-03T04:05:06Z');
+    utimesSync(ignore, then, then);
+    assert.equal(await run({}), 0);
+    assert.equal(statSync(ignore).mtimeMs, then.getTime(), 'a second run leaves the file untouched');
+
+    // A person's own .gitignore is theirs: it is never replaced.
+    writeFileSync(path.join(out, '.gitignore'), 'mine\n');
+    assert.equal(await run({ out }), 0);
+    assert.equal(readFileSync(path.join(out, '.gitignore'), 'utf8'), 'mine\n', 'an existing .gitignore is not overwritten');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
     rmSync(out, { recursive: true, force: true });
   }
 });

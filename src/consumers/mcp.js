@@ -5,7 +5,8 @@
 
 import pkg from '../../package.json' with { type: 'json' };
 import { externalImporterCounts } from '../core/graph.js';
-import { rank } from '../core/rank.js';
+import { areaOf, moduleOf } from '../core/fold.js';
+import { rank, score } from '../core/rank.js';
 import { recordOf } from '../core/serialise.js';
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2026-07-28'];
@@ -23,7 +24,14 @@ const WORST_FILES_METRICS = [
   'in_cycle',
 ];
 
-const REPORTS = Object.freeze(['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all']);
+const REPORTS = Object.freeze(['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all', 'group', 'problems']);
+
+// The fields a group sums, and the two extra ways to order one.
+const GROUP_BY = Object.freeze(['area', 'module', 'language']);
+const GROUP_FIELDS = Object.freeze(['loc', 'rloc', 'dup_lines', 'complexity', 'logic_complexity']);
+const GROUP_METRICS = Object.freeze([...GROUP_FIELDS, 'files']);
+
+const PROBLEM_KINDS = Object.freeze(['unmeasured', 'long_method', 'duplicate_hotspot', 'cycle_member']);
 
 // A per-file edge list is capped: an answer an agent must read, not a dump of the whole
 // graph. The total says how many there were, so a truncated list never reads as "all".
@@ -39,23 +47,35 @@ const TOOLS = [
       'that group edges and the cuts that break it), cycles and duplicates for the two structural lists,',
       'all for an export of every file row as metrics/v1 defines it (no ranking, ~289 KB / 1439 rows and ~675 KB / 3090 rows',
       'on the two pilot repositories, so use it when you want to rank or process the whole set yourself).',
-      '`duplicates` returns every clone pair, not a count: both paths with the start and end line of each,',
-      'plus the pair line and token counts — about 400 KB for 1839 pairs on the 3090-file pilot,',
-      '4.6 KB for the 26 pairs under `src/services` — so pass `path` to narrow it to a subtree.',
       'Both file and deps answer both directions for one path: `importsTotal` and `importedByTotal` are the true counts,',
       '`imports` and `importedBy` hold the first ' + EDGE_LIST_CAP + ' paths of each, so a list shorter than its total',
       'is truncated, not the whole answer.',
-      '`path` narrows summary, files, duplicates and all to one subtree and names one file for file and deps; it takes a',
+      '`path` narrows summary, files, duplicates, group, problems and all to one subtree and names one file for file and deps; it takes a',
       'repository-relative prefix, a path that starts with the repository root or with `~`, on Windows or POSIX,',
       'and an answer that was narrowed says which subtree in `scope` (null means the whole repository).',
+      'files also takes `min`, `max` and `in_cycle` for "the worst N in a range": `min` and `max` need a metric and',
+      'keep only rows whose value was measured and inside the range, so a missing measurement is never a zero, and',
+      'in_cycle keeps the rows that are (or are not) in a cycle. group rolls the rows up per area, module or language',
+      '(`by`, `metric` loc | rloc | dup_lines | complexity | logic_complexity | files, n up to 200), and problems names',
+      'the pointed lists (`kind` unmeasured, long_method, duplicate_hotspot, cycle_member, n up to 200), each answering',
+      'the true `total` with the list truncated to n. Every answer is bounded by n — at most 200 for group and problems,',
+      '1000 for files — and by the rows of the slice: there is no query language and no arbitrary SQL.',
+      'Pass `fresh: true` on any call when the repository changed since the session started: the analysis runs again',
+      'and the answer comes from the new rows; the slice is otherwise built once per server process and never re-read.',
     ].join(' '),
     inputSchema: {
       type: 'object',
       properties: {
         report: { type: 'string', enum: REPORTS },
         path: { type: 'string' },
-        metric: { type: 'string', enum: WORST_FILES_METRICS },
+        metric: { type: 'string', enum: [...new Set([...WORST_FILES_METRICS, ...GROUP_METRICS])] },
         n: { type: 'integer', minimum: 1, maximum: 1000 },
+        min: { type: 'integer' },
+        max: { type: 'integer' },
+        in_cycle: { type: 'boolean' },
+        by: { type: 'string', enum: GROUP_BY },
+        kind: { type: 'string', enum: PROBLEM_KINDS },
+        fresh: { type: 'boolean' },
       },
       required: ['report'],
       additionalProperties: false,
@@ -107,6 +127,19 @@ function wantsSlice(line) {
   try {
     const message = JSON.parse(line);
     return message !== null && typeof message === 'object' && message.method === 'tools/call';
+  } catch {
+    return false;
+  }
+}
+
+// The third question the lazy path asks of a raw line before it has a slice: does this
+// call ask for the analysis to run again?
+function wantsFresh(line) {
+  try {
+    const message = JSON.parse(line);
+    if (message === null || typeof message !== 'object' || message.method !== 'tools/call') return false;
+    const args = message.params?.arguments;
+    return args !== null && typeof args === 'object' && args.fresh === true;
   } catch {
     return false;
   }
@@ -304,20 +337,50 @@ function underPrefix(slice, filePath, prefix, runtime) {
   return candidate === wanted || candidate.startsWith(`${wanted}/`);
 }
 
+// An integer argument or its absence; anything else is a usage error that names the field.
+function integerParam(value, name) {
+  if (value === undefined) return null;
+  if (!Number.isInteger(value)) throw invalidParams(`${name} must be an integer, got ${JSON.stringify(value)}`);
+  return value;
+}
+
+// The worst files under a prefix, optionally inside a metric range. A row matches a range
+// only when its value was measured: a null is a missing measurement, and a missing
+// measurement is not a zero, so it never falls inside a range and is never counted in.
 function worstFiles(slice, params, runtime) {
   const metric = params.metric ?? 'score';
   if (!WORST_FILES_METRICS.includes(metric)) throw invalidParams(`unknown metric: ${metric}`);
   const n = params.n ?? 20;
   if (!Number.isInteger(n) || n < 1 || n > 1000) throw invalidParams(`n must be an integer in 1..1000, got ${n}`);
   const prefix = normalisePath(slice, params.path, runtime);
+  const min = integerParam(params.min, 'min');
+  const max = integerParam(params.max, 'max');
+  const inCycle = params.in_cycle;
+  if ((min !== null || max !== null) && params.metric === undefined) throw invalidParams('min and max need a metric');
+  if (inCycle !== undefined && typeof inCycle !== 'boolean') throw invalidParams(`in_cycle must be true or false, got ${JSON.stringify(inCycle)}`);
 
-  const files = (slice.files ?? []).filter((file) => underPrefix(slice, file.path, prefix, runtime));
+  // The value a range reads: the row's own metric, or the computed score, which every
+  // row has. A boolean metric (in_cycle) is not a number, so a range matches nothing.
+  const valueOf = (file) => (metric === 'score' ? score(file) : file[metric]);
+
+  let files = (slice.files ?? []).filter((file) => underPrefix(slice, file.path, prefix, runtime));
+  if (inCycle !== undefined) files = files.filter((file) => file.in_cycle === inCycle);
+  if (min !== null || max !== null) {
+    files = files.filter((file) => {
+      const value = valueOf(file);
+      return typeof value === 'number' && (min === null || value >= min) && (max === null || value <= max);
+    });
+  }
+
   const working = { schema: slice.schema, files };
   const ranked = metric === 'score' ? rank(working, { limit: n }) : rank(working, { metric, limit: n });
 
   return {
     metric,
     n,
+    min,
+    max,
+    in_cycle: inCycle ?? null,
     weights: ranked.weights,
     total: files.length,
     excluded: ranked.excluded,
@@ -366,7 +429,7 @@ function cutsOf(group) {
   return group.cuts.map((cut) => ({ edge: [...cut.edge], components: cut.components, largest: cut.largest }));
 }
 
-function cyclesPayload(slice) {
+export function cyclesPayload(slice) {
   const edges = sliceEdges(slice);
   const groups = (slice.cycles ?? []).map((cycle) => {
     const members = [...cycle.members];
@@ -515,6 +578,108 @@ function allRows(slice, params, runtime) {
   return { total: rows.length, rows };
 }
 
+// A roll-up of the rows, no query language: every group sums the fields it measured and
+// counts its files, so a metric nobody measured stays null rather than turning into 0.
+// `files` is the count, the one "metric" that is not a sum.
+function groupReport(slice, params, runtime) {
+  if (params.by === undefined) throw invalidParams(`report=group needs a by: ${GROUP_BY.join(', ')}`);
+  if (!GROUP_BY.includes(params.by)) throw invalidParams(`unknown by: ${params.by}; valid by: ${GROUP_BY.join(', ')}`);
+  const by = params.by;
+  const metric = params.metric ?? 'rloc';
+  if (!GROUP_METRICS.includes(metric)) throw invalidParams(`unknown metric for report=group: ${metric}; valid metrics: ${GROUP_METRICS.join(', ')}`);
+  const n = params.n ?? 20;
+  if (!Number.isInteger(n) || n < 1 || n > 200) throw invalidParams(`n must be an integer in 1..200, got ${n}`);
+  const prefix = normalisePath(slice, params.path, runtime);
+
+  const groups = new Map();
+  for (const file of slice.files ?? []) {
+    if (!underPrefix(slice, file.path, prefix, runtime)) continue;
+    const key = by === 'language' ? file.language : by === 'module' ? moduleOf(file.path) : areaOf(file.path);
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { key, files: 0 };
+      for (const field of GROUP_FIELDS) group[field] = null;
+      groups.set(key, group);
+    }
+    group.files += 1;
+    for (const field of GROUP_FIELDS) {
+      if (typeof file[field] === 'number') group[field] = (group[field] ?? 0) + file[field];
+    }
+  }
+
+  const valueOf = (group) => (metric === 'files' ? group.files : group[metric] ?? 0);
+  const sorted = [...groups.values()].sort((a, b) => valueOf(b) - valueOf(a) || compareBytes(a.key, b.key));
+  return { by, metric, path: prefix === '' ? null : prefix, total: sorted.length, groups: sorted.slice(0, n) };
+}
+
+// How many clone pairs a file appears in, by path: the count the duplicate-hotspot list
+// carries, not the distinct partners report.md counts.
+function clonePairsPerFile(clones) {
+  const counts = new Map();
+  for (const clone of Array.isArray(clones) ? clones : []) {
+    const a = clone?.a?.path;
+    const b = clone?.b?.path;
+    if (typeof a !== 'string' || typeof b !== 'string') continue;
+    counts.set(a, (counts.get(a) ?? 0) + 1);
+    if (b !== a) counts.set(b, (counts.get(b) ?? 0) + 1);
+  }
+  return counts;
+}
+
+// The pointed lists: one predicate per kind over the same rows every other report reads.
+// `total` is the true count before `n` truncates the list, so a short list never reads
+// as "all of them".
+function problemsReport(slice, params, runtime) {
+  if (params.kind === undefined) throw invalidParams(`report=problems needs a kind: ${PROBLEM_KINDS.join(', ')}`);
+  if (!PROBLEM_KINDS.includes(params.kind)) throw invalidParams(`unknown kind: ${params.kind}; valid kinds: ${PROBLEM_KINDS.join(', ')}`);
+  const kind = params.kind;
+  const n = params.n ?? 20;
+  if (!Number.isInteger(n) || n < 1 || n > 200) throw invalidParams(`n must be an integer in 1..200, got ${n}`);
+  const prefix = normalisePath(slice, params.path, runtime);
+  const files = (slice.files ?? []).filter((file) => underPrefix(slice, file.path, prefix, runtime));
+
+  const answer = { kind, path: prefix === '' ? null : prefix };
+  let rows;
+
+  if (kind === 'unmeasured') {
+    // Which fields nobody measured, and how many rows each one leaves blank: the count
+    // per field is the answer a reader acts on, the rows are the drill-down.
+    const missing = {};
+    rows = [];
+    for (const file of files) {
+      const absent = MEASURED_FIELDS.filter((field) => file[field] === null || file[field] === undefined);
+      if (absent.length === 0) continue;
+      for (const field of absent) missing[field] = (missing[field] ?? 0) + 1;
+      rows.push({ path: file.path, missing: absent });
+    }
+    rows.sort((a, b) => b.missing.length - a.missing.length || compareBytes(a.path, b.path));
+    answer.missing = missing;
+  } else if (kind === 'long_method') {
+    rows = files
+      .filter((file) => typeof file.long_method === 'number' && file.long_method >= 1)
+      .sort((a, b) => b.long_method - a.long_method || compareBytes(a.path, b.path))
+      .map((file) => ({ path: file.path, long_method: file.long_method }));
+  } else if (kind === 'duplicate_hotspot') {
+    const pairs = clonePairsPerFile(slice.clones);
+    // A hotspot carries duplicated lines; a measured zero is not one, and neither is a
+    // file no clone pair touches. `total` below counts exactly these rows.
+    rows = files
+      .filter((file) => typeof file.dup_lines === 'number' && file.dup_lines > 0)
+      .sort((a, b) => b.dup_lines - a.dup_lines || compareBytes(a.path, b.path))
+      .map((file) => ({ path: file.path, dup_lines: file.dup_lines, clone_pairs: pairs.get(file.path) ?? 0 }));
+  } else {
+    rows = files
+      .filter((file) => file.in_cycle === true)
+      .map((file) => {
+        const group = groupOf(slice, file.path);
+        return { path: file.path, cycle: group ? { id: group.id ?? null, size: (group.members ?? []).length } : null };
+      })
+      .sort((a, b) => (b.cycle?.size ?? 0) - (a.cycle?.size ?? 0) || compareBytes(a.path, b.path));
+  }
+
+  return { ...answer, total: rows.length, files: rows.slice(0, n) };
+}
+
 // The one tool, dispatched by its required `report` argument. Every payload keeps the shape
 // it had as a tool of its own, wrapped with `report` so a caller can tell them apart.
 function report(slice, args, runtime) {
@@ -522,11 +687,25 @@ function report(slice, args, runtime) {
   if (typeof name !== 'string' || !REPORTS.includes(name)) {
     throw invalidParams(`unknown report: ${typeof name === 'string' ? name : '(missing)'}; ${VALID_REPORTS}`);
   }
+  // `fresh` is not a report's argument but every report's: it asks the server to rebuild
+  // the slice before answering, and is read by serve() before the slice is chosen.
+  if (args.fresh !== undefined && typeof args.fresh !== 'boolean') throw invalidParams('fresh must be true or false');
   // An argument that the chosen report does not read is refused, so an agent learns the
-  // surface instead of silently losing the parameter it meant to use. A report that reads no
-  // path at all is the only one that keeps that refusal for `path`: cycles.
-  if (name !== 'files' && (args.metric !== undefined || args.n !== undefined)) {
-    throw invalidParams(`metric and n apply to report=files, not report=${name}; ${VALID_REPORTS}`);
+  // surface instead of silently losing the parameter it meant to use.
+  if (name !== 'files' && name !== 'group' && name !== 'problems' && args.n !== undefined) {
+    throw invalidParams(`n applies to files, group and problems, not report=${name}; ${VALID_REPORTS}`);
+  }
+  if (name !== 'files' && name !== 'group' && args.metric !== undefined) {
+    throw invalidParams(`metric applies to files and group, not report=${name}; ${VALID_REPORTS}`);
+  }
+  if (name !== 'files' && (args.min !== undefined || args.max !== undefined || args.in_cycle !== undefined)) {
+    throw invalidParams(`min, max and in_cycle apply to report=files, not report=${name}; ${VALID_REPORTS}`);
+  }
+  if (name !== 'group' && args.by !== undefined) {
+    throw invalidParams(`by applies to report=group, not report=${name}; ${VALID_REPORTS}`);
+  }
+  if (name !== 'problems' && args.kind !== undefined) {
+    throw invalidParams(`kind applies to report=problems, not report=${name}; ${VALID_REPORTS}`);
   }
   if (name === 'cycles' && args.path !== undefined) {
     throw invalidParams(`path does not apply to report=${name}; ${VALID_REPORTS}`);
@@ -542,11 +721,15 @@ function report(slice, args, runtime) {
   if (name === 'files') return { report: name, ...worstFiles(slice, args, runtime) };
   if (name === 'cycles') return { report: name, ...cyclesPayload(slice, args) };
   if (name === 'duplicates') return { report: name, ...duplicatesPayload(slice, args, runtime) };
+  if (name === 'group') return { report: name, ...groupReport(slice, args, runtime) };
+  if (name === 'problems') return { report: name, ...problemsReport(slice, args, runtime) };
   if (name === 'all') return { report: name, ...allRows(slice, args, runtime) };
   return { report: name, ...projectSummary(slice, args, runtime) };
 }
 
-function toolCall(slice, id, params, runtime) {
+// `fresh` says this answer came from a slice this call rebuilt: the key is present only
+// then, so a caller can tell a recomputed number from a cached one.
+function toolCall(slice, id, params, runtime, fresh = false) {
   if (params === null || typeof params !== 'object') throw invalidParams('params must be an object');
   const name = params.name;
   if (typeof name !== 'string') throw invalidParams('a tool call needs a tool name');
@@ -556,12 +739,15 @@ function toolCall(slice, id, params, runtime) {
   if (name !== 'codetriage') throw Object.assign(new Error(`unknown tool: ${name}`), { rpcCode: -32601 });
 
   const payload = report(slice, args, runtime);
+  if (fresh) payload.fresh = true;
   return resultFrame(id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
 }
 
 // Answer one line. Returns a response object, or null when the line needs no answer
-// (a notification, or a request without an id).
-export function handleLine(slice, line, runtime) {
+// (a notification, or a request without an id). `options.fresh` marks an answer that came
+// from a slice rebuilt for this call; only serve() knows that, and it is the only caller
+// that passes it.
+export function handleLine(slice, line, runtime, options = {}) {
   let message;
   try {
     message = JSON.parse(line);
@@ -585,7 +771,7 @@ export function handleLine(slice, line, runtime) {
     }
     if (method === 'ping') return resultFrame(id, {});
     if (method === 'tools/list') return resultFrame(id, { tools: TOOLS });
-    if (method === 'tools/call') return toolCall(slice, id, message.params, runtime);
+    if (method === 'tools/call') return toolCall(slice, id, message.params, runtime, options.fresh === true);
     return errorFrame(id, -32601, `unknown method: ${method}`);
   } catch (error) {
     if (error && error.rpcCode) return errorFrame(id, error.rpcCode, error.message, error.data);
@@ -596,8 +782,9 @@ export function handleLine(slice, line, runtime) {
 // Wire a slice — or a promise-returning loader for one — to a pair of line streams.
 // Resolves when input ends. A loader is what keeps the handshake free: initialize and
 // tools/list are answered without it, and only the first tools/call awaits it, once,
-// because the loader is memoized here for every later call. It is not preloaded: the
-// analysis is synchronous child-process work that freezes the loop for its whole run, so a
+// because the loader is memoized here for every later call — except a call that passes
+// `fresh: true`, which discards the memo and runs the analysis again. It is not preloaded:
+// the analysis is synchronous child-process work that freezes the loop for its whole run, so a
 // start after the handshake would still swallow the frames a client sends next.
 //
 // `onFirstAnswer` is the hook for that other synchronous work — the install offer and its
@@ -611,6 +798,13 @@ export function serve(source, { input, output, onFirstAnswer, runtime }) {
     pending ??= Promise.resolve().then(source);
     return pending;
   };
+  // A rebuild runs the analysis again and replaces the cache only when it succeeded: a
+  // refresh that throws leaves the slice built before it in place, so the next call still
+  // has something to answer from instead of a server that can only fail.
+  const rebuild = () => Promise.resolve().then(source).then((slice) => {
+    pending = Promise.resolve(slice);
+    return slice;
+  });
   let buffer = '';
   return new Promise((resolve) => {
     let tail = Promise.resolve();
@@ -640,8 +834,11 @@ export function serve(source, { input, output, onFirstAnswer, runtime }) {
         write(handleLine(null, line, runtime), method);
         return;
       }
+      // A call that asks for fresh numbers discards the cache and runs the analysis again;
+      // every other call reads the slice built for it, once per process.
+      const rebuilt = wantsFresh(line);
       try {
-        write(handleLine(await loadSlice(), line, runtime), method);
+        write(handleLine(rebuilt ? await rebuild() : await loadSlice(), line, runtime, { fresh: rebuilt }), method);
       } catch (error) {
         // The server stays alive: the failure is this call's answer, not the stream's end.
         write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`), method);

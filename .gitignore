@@ -11,7 +11,9 @@ out/
 metrics.ndjson
 triage.html
 graph.html
+report.md
 triage-*.html
+.codetriage/
 *.cc.json.gz
 
 # tool caches

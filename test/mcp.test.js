@@ -13,7 +13,7 @@ import { toNdjson } from '../src/core/serialise.js';
 import { enrichCycleGroup, detectCycleGroups, normaliseEdges } from '../src/core/graph.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
 
-const REPORTS = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all'];
+const REPORTS = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all', 'group', 'problems'];
 
 function call(message) {
   return handleLine(sampleSlice, JSON.stringify(message));
@@ -226,7 +226,7 @@ test('report=deps needs a path and refuses the arguments it does not read', () =
   assert.match(missing.error.message, /report=deps needs a path/);
   const metric = report({ report: 'deps', path: 'src/a.ts', metric: 'rloc' });
   assert.equal(metric.error.code, -32602);
-  assert.match(metric.error.message, /metric and n apply to report=files/);
+  assert.match(metric.error.message, /metric applies to files and group/);
   const unknown = report({ report: 'deps', path: 'src/nope.ts' });
   assert.equal(unknown.error.code, -32602);
   assert.match(unknown.error.message, /unknown file: src\/nope\.ts/);
@@ -312,7 +312,7 @@ test('an unknown file path is a clear error with up to five closest paths', () =
 test('an argument the chosen report does not read is refused', () => {
   const metric = report({ report: 'file', path: 'src/a.ts', metric: 'rloc' });
   assert.equal(metric.error.code, -32602);
-  assert.match(metric.error.message, /metric and n apply to report=files/);
+  assert.match(metric.error.message, /metric applies to files and group/);
   const pathOnCycles = report({ report: 'cycles', path: 'src' });
   assert.equal(pathOnCycles.error.code, -32602);
   assert.match(pathOnCycles.error.message, /path does not apply/);
@@ -644,9 +644,9 @@ test('a path outside the root is a usage error that names the root', () => {
   }
 });
 
-test('cycles still refuses a path, and metric is still refused outside files', () => {
+test('cycles still refuses a path, and metric is still refused outside files and group', () => {
   assert.match(report({ report: 'cycles', path: 'src' }, rooted, WINDOWS).error.message, /path does not apply/);
-  assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric and n apply to report=files/);
+  assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric applies to files and group/);
 });
 
 test('the tool description names the path forms, the scope field, deps and the edge totals', () => {
@@ -656,11 +656,6 @@ test('the tool description names the path forms, the scope field, deps and the e
   assert.match(description, /scope/);
   assert.match(description, /deps/);
   assert.match(description, /importedByTotal/, 'the description says deps and file carry the true importer total');
-  assert.match(
-    description,
-    /every clone pair, not a count: both paths with the start and end line[\s\S]*pass `path` to narrow/,
-    'the description says duplicates returns pairs with both paths and line ranges, and that path narrows it',
-  );
 });
 
 test('every report value answers over the stdio frame path', async () => {
@@ -671,7 +666,7 @@ test('every report value answers over the stdio frame path', async () => {
     collected += chunk.toString('utf8');
   });
   const done = serve(sampleSlice, { input, output });
-  const args = { files: { report: 'files', n: 3 }, file: { report: 'file', path: 'src/a.ts' }, deps: { report: 'deps', path: 'src/a.ts' }, cycles: { report: 'cycles' }, duplicates: { report: 'duplicates' }, summary: { report: 'summary' }, all: { report: 'all' } };
+  const args = { files: { report: 'files', n: 3 }, file: { report: 'file', path: 'src/a.ts' }, deps: { report: 'deps', path: 'src/a.ts' }, cycles: { report: 'cycles' }, duplicates: { report: 'duplicates' }, summary: { report: 'summary' }, all: { report: 'all' }, group: { report: 'group', by: 'area' }, problems: { report: 'problems', kind: 'unmeasured' } };
   REPORTS.forEach((value, index) => {
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 1, method: 'tools/call', params: { name: 'codetriage', arguments: args[value] } })}\n`);
   });
@@ -685,4 +680,102 @@ test('every report value answers over the stdio frame path', async () => {
     const payload = JSON.parse(frame.result.content[0].text);
     assert.ok(REPORTS.includes(payload.report), `payload names its report: ${payload.report}`);
   }
+});
+
+// --- fresh: the reindex path ---------------------------------------------------------
+//
+// An agent edits files during a session; without `fresh` the server answers from the slice
+// it built on the first call until the process dies. These tests drive the real frame path
+// with a loader that stands in for the analysis, so a rebuild costs nothing.
+
+const changedSlice = {
+  ...sampleSlice,
+  files: [
+    ...sampleSlice.files,
+    { path: 'src/d.ts', language: 'typescript', loc: 5, rloc: 5, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: false, dup_lines: 0 },
+  ],
+};
+
+async function session(loader, calls) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let collected = '';
+  output.on('data', (chunk) => {
+    collected += chunk.toString('utf8');
+  });
+  const done = serve(loader, { input, output });
+  calls.forEach((args, index) => input.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 1, method: 'tools/call', params: { name: 'codetriage', arguments: args } })}\n`));
+  input.end();
+  await done;
+  return collected.trimEnd().split('\n').map((line) => JSON.parse(line));
+}
+
+const payloadAt = (frames, at) => JSON.parse(frames[at].result.content[0].text);
+
+test('the slice is built once, and fresh: true rebuilds it and says so', async () => {
+  let assembled = 0;
+  const loader = () => {
+    assembled += 1;
+    return assembled === 1 ? sampleSlice : changedSlice;
+  };
+  const frames = await session(loader, [{ report: 'summary' }, { report: 'summary' }, { report: 'summary', fresh: true }, { report: 'summary' }]);
+
+  assert.equal(frames.length, 4, 'one answer per call, nothing else');
+  assert.equal(assembled, 2, 'the analysis ran on the first call and once more for the fresh call');
+  assert.equal(payloadAt(frames, 0).files, 3, 'the first call builds');
+  assert.equal(payloadAt(frames, 1).files, 3, 'the second call is the memoized slice');
+  assert.equal(payloadAt(frames, 1).fresh, undefined, 'a cached answer does not carry the key');
+  assert.equal(payloadAt(frames, 2).files, 4, 'the fresh answer reflects the new rows');
+  assert.equal(payloadAt(frames, 2).fresh, true, 'and says the numbers were recomputed');
+  assert.equal(payloadAt(frames, 3).files, 4, 'the rebuilt slice is what later calls read');
+  assert.equal(payloadAt(frames, 3).fresh, undefined);
+  assert.equal(assembled, 2, 'and it is not built again for a cached call');
+});
+
+test('fresh does not bypass a report argument: the filters read the new slice', async () => {
+  let assembled = 0;
+  const loader = () => {
+    assembled += 1;
+    return assembled === 1 ? sampleSlice : changedSlice;
+  };
+  const frames = await session(loader, [
+    { report: 'files', metric: 'dup_lines', min: 1, fresh: true },
+    { report: 'files', in_cycle: false, fresh: true },
+    { report: 'group', by: 'area', fresh: true },
+  ]);
+  const ranged = payloadAt(frames, 0);
+  assert.equal(ranged.fresh, true);
+  assert.deepEqual(ranged.files.map((file) => file.path), ['src/a.ts'], 'the range still keeps only measured rows');
+  assert.equal(ranged.min, 1, 'the filter is still echoed');
+  assert.deepEqual(payloadAt(frames, 1).files.map((file) => file.path).sort(), ['src/b.ts', 'src/d.ts'], 'in_cycle still reads the new rows');
+  assert.equal(payloadAt(frames, 2).total, 1, 'group still folds the new slice');
+  assert.equal(assembled, 3, 'every fresh call rebuilt');
+});
+
+test('a failed rebuild answers the analysis error and the old slice still answers', async () => {
+  let assembled = 0;
+  const loader = () => {
+    assembled += 1;
+    if (assembled === 2) throw new Error('the analyzer exploded');
+    return sampleSlice;
+  };
+  const frames = await session(loader, [{ report: 'summary' }, { report: 'summary', fresh: true }, { report: 'summary' }]);
+
+  assert.equal(frames[1].error.code, -32603, 'the failure is this call’s answer');
+  assert.match(frames[1].error.message, /the analysis failed: the analyzer exploded/);
+  assert.equal(frames[0].result.isError, false);
+  const after = payloadAt(frames, 2);
+  assert.equal(after.files, 3, 'the next call still answers from the slice built before the failure');
+  assert.equal(after.fresh, undefined);
+  assert.equal(assembled, 2, 'and it did not run the analysis again');
+});
+
+test('fresh must be a boolean, and the schema offers it on every report', () => {
+  const refused = report({ report: 'summary', fresh: 'yes' });
+  assert.equal(refused.error.code, -32602);
+  assert.match(refused.error.message, /fresh must be true or false/);
+
+  const [tool] = call({ jsonrpc: '2.0', id: 30, method: 'tools/list' }).result.tools;
+  assert.equal(tool.inputSchema.properties.fresh.type, 'boolean', 'fresh is an argument, not a report');
+  assert.match(tool.description, /fresh: true/, 'and the description names the reindex path');
 });
