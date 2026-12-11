@@ -59,15 +59,19 @@ function normalizeClones(pairs) {
 }
 
 // Assemble a slice for one root. options: analyzers, config (a path to a config
-// file), loadModule (a config-module importer), timeoutMs.
+// file), loadModule (a config-module importer), timeoutMs, onProgress (called with a
+// plain-language stage name before each step, so a caller can show that work happens).
 export async function slice(runtime, root, options = {}) {
   const absoluteRoot = runtime.resolve ? runtime.resolve(root) : root;
+  const onProgress = options.onProgress ?? (() => {});
 
+  onProgress('walking the tree');
   const config = options.config === false ? emptyConfig() : readConfig(runtime, options.config ?? runtime.join(absoluteRoot, 'codetriage.config.json'));
 
   const candidates = walk(runtime, absoluteRoot, { ignore: config.ignore });
   const files = candidates.map((candidate) => candidate.path);
   const languages = new Map(candidates.map((candidate) => [candidate.path, candidate.language]));
+  onProgress(`${files.length} files to analyze`);
 
   const analyzers = options.analyzers ?? [];
 
@@ -102,6 +106,7 @@ export async function slice(runtime, root, options = {}) {
   const clones = [];
 
   for (const analyzer of registry.analyzers) {
+    onProgress(analyzer.id);
     const result = await guard(analyzer, context, { timeoutMs: options.timeoutMs });
     results.set(analyzer.id, result);
     statuses.push({ id: analyzer.id, status: result.status, reason: result.reason ?? null });

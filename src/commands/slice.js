@@ -3,7 +3,8 @@
 // warnings and a summary to stderr, and writes nothing to stdout. A degraded import
 // graph (a graph producer that is not healthy for a language present) does not look
 // clean: the command still writes the artifacts but exits non-zero unless
-// --allow-degraded is passed.
+// --allow-degraded is passed. On a terminal one line per stage goes to stderr while the
+// slice runs, because a run over a large repository is a minute of silence otherwise.
 
 import { createRuntime } from '../core/runtime.js';
 import { slice as coreSlice } from '../core/slice.js';
@@ -11,6 +12,17 @@ import { builtinAnalyzers } from '../adapters/index.js';
 import { toNdjson } from '../core/serialise.js';
 import { render } from '../consumers/html.js';
 import { offerSetup } from '../installer.js';
+
+// A slice of a real repository is minutes of work with nothing to say, and a run that
+// prints nothing reads as a hang. On a terminal each stage goes to stderr as it starts,
+// with the seconds since the run began; a non-TTY run stays silent, as it always was.
+function reporter(stderr, started) {
+  if (stderr?.isTTY !== true) return () => {};
+  return (stage) => {
+    const seconds = (Number(process.hrtime.bigint() - started) / 1e9).toFixed(0);
+    stderr.write(`codetriage: ${stage} … ${seconds}s\n`);
+  };
+}
 
 export async function run(options) {
   const target = options.path ?? '.';
@@ -33,7 +45,8 @@ export async function run(options) {
   });
 
   const started = process.hrtime.bigint();
-  const assembled = await coreSlice(runtime, target, { config: options.config, analyzers });
+  const report = reporter(stderr, started);
+  const assembled = await coreSlice(runtime, target, { config: options.config, analyzers, onProgress: report });
 
   for (const warning of assembled.meta.warnings) stderr.write(`${warning}\n`);
 
@@ -46,6 +59,7 @@ export async function run(options) {
   }
 
   runtime.mkdirp(out);
+  report('writing the artifacts');
   runtime.writeText(runtime.join(out, 'metrics.ndjson'), toNdjson(assembled));
   runtime.writeText(runtime.join(out, 'triage.html'), render(assembled));
 

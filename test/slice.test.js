@@ -166,6 +166,28 @@ test('the slice command exits non-zero on a degraded graph unless --allow-degrad
   }
 });
 
+test('a terminal run reports each stage on stderr; a piped run stays silent until the summary', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
+  const sink = (isTTY) => ({ isTTY, text: '', write(chunk) { this.text += chunk; } });
+  try {
+    const tty = sink(true);
+    await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers: [lines], stderr: tty, env: { CODETRIAGE_SKIP_SETUP: '1' } });
+    assert.match(tty.text, /^codetriage: walking the tree … \d+s$/m, 'the walk is announced');
+    assert.match(tty.text, /^codetriage: 1 files to analyze … \d+s$/m, 'the file count is announced');
+    assert.match(tty.text, /^codetriage: own\/lines … \d+s$/m, 'each analyzer is announced by id');
+    assert.match(tty.text, /^codetriage: writing the artifacts/m, 'the write is announced');
+    assert.match(tty.text, /^\d+ files, \d+ cycles, \d+ clone pairs written to /m, 'and the summary still comes last');
+
+    const piped = sink(false);
+    await sliceCommand({ path: dir, out, config: path.join(dir, 'none.json'), analyzers: [lines], stderr: piped, env: { CODETRIAGE_SKIP_SETUP: '1' } });
+    assert.doesNotMatch(piped.text, /codetriage: /, 'a piped run prints no progress line');
+    assert.match(piped.text, /written to /, 'but still prints the summary');
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test('the slice command makes the install offer before it assembles (B5)', async () => {
   const dir = project({ 'src/a.ts': 'const a = 1;\n' });
   const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
