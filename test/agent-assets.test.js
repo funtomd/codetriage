@@ -57,9 +57,15 @@ test('the shipped command routes by argument shape and names the graph sources',
 
   assert.ok(
     flat.includes(
-      'When `$ARGUMENTS` names one file (a path naming a single file in the slice, e.g. `src/api/users.ts`), call `report: "file"` with that `path`, and `report: "deps"` with the same `path` when the question is how to untangle it — `deps` needs `path` too.',
+      'When `$ARGUMENTS` names one file (a path naming a single file in the slice, e.g. `src/api/users.ts`), call `report: "file"` with that `path`, and `report: "deps"` with the same `path` when the question is how to untangle it or who imports this file / what it imports — `deps` needs `path` too.',
     ),
-    'one file routes to file and deps',
+    'one file routes to file, and to deps for untangling or for who imports it / what it imports',
+  );
+  assert.ok(
+    flat.includes(
+      'Both answer both directions: `imports` and `importedBy` stop at 50 paths with the true totals beside them in `importsTotal` and `importedByTotal`, so quote the total and never present a truncated list as every importer or every import.',
+    ),
+    'the one-file clause says the lists stop at 50 with the totals beside them',
   );
   assert.ok(
     flat.includes(

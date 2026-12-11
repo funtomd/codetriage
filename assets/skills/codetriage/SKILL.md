@@ -11,9 +11,11 @@ The `codetriage` MCP server is registered for this agent. It serves one read-onl
 Call the tool; never guess at numbers.
 
 1. If the request names a file, call the tool with `report: "file"` and `path` set to that
-   repository-relative path. When the question is how to untangle a cycle, call
-   `report: "deps"` with the same path: it returns the whole group, its edges and the cuts
-   ranked by effect.
+   repository-relative path. When the question is how to untangle a cycle, or who imports this
+   file or what it imports, call `report: "deps"` with the same path: it returns the whole group,
+   its edges and the cuts ranked by effect. Both reports answer both directions, but `imports` and
+   `importedBy` stop at 50 paths — the true totals are `importsTotal` and `importedByTotal`, so a
+   short list is truncated, not complete.
 2. Otherwise call `report: "summary"` first, then `report: "files"` with `n: 10`.
 3. `report: "cycles"` answers with each group's members, edges, cuts and external importer
    counts, and `report: "duplicates"` when the request is about those; `path` narrows
