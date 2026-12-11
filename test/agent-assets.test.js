@@ -67,6 +67,49 @@ test('the skill lands for every selected agent, the command only for opencode', 
   assert.match(stdout.text, /Codex — skill codetriage installed/);
 });
 
+test('the shipped command routes by argument shape and names the graph sources', () => {
+  // The tool's own enum, verbatim from src/consumers/mcp.js:25.
+  const reports = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all'];
+  const command = shipped('commands/codetriage.md');
+  // Prose is checked by content, not by behaviour: a dropped clause must turn this test red.
+  const flat = command.replace(/\s+/g, ' ').trim();
+
+  assert.ok(
+    flat.includes(
+      'When `$ARGUMENTS` names one file (a path naming a single file in the slice, e.g. `src/api/users.ts`), call `report: "file"` with that `path`, and `report: "deps"` with the same `path` when the question is how to untangle it — `deps` needs `path` too.',
+    ),
+    'one file routes to file and deps',
+  );
+  assert.ok(
+    flat.includes(
+      'When `$ARGUMENTS` names a directory or a prefix (e.g. `src`, `src/modules`), call `report: "files"` with `path` set to that prefix, and `report: "summary"` with the same `path`.',
+    ),
+    'a subtree routes to files and summary, never file or deps',
+  );
+  assert.ok(
+    flat.includes(
+      'call `report: "cycles"` on your own whenever the question is about the dependency graph, a tangle or what imports what.',
+    ),
+    'a graph question routes to cycles',
+  );
+  assert.ok(
+    flat.includes(
+      'Cuts come only from `report: "cycles"` and `report: "deps"`, and those two also carry the full edge list of a cycle. `report: "file"` carries the file\'s `imports`/`importedBy` — capped, with the true totals — and its cycle as `{kind, members}`: no cuts. `report: "all"` is every row as `metrics.ndjson` writes it: no edges, no score.',
+    ),
+    'the sources clause names where cuts and full cycle edges come from, and what file and all carry',
+  );
+  assert.ok(
+    !/cuts[^.]{0,80}`report: "file"`/i.test(flat),
+    'report file is not claimed as a source of cuts',
+  );
+
+  const named = [...command.matchAll(/report: "([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(named.length > 0, 'the command names a report at all');
+  for (const report of named) {
+    assert.ok(reports.includes(report), `the command names report "${report}", which src/consumers/mcp.js:25 does not define`);
+  }
+});
+
 test('the parent directories are created, including one the agent did not have', async () => {
   const runtime = memoryRuntime();
   await install(runtime);
