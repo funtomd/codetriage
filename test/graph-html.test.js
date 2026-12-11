@@ -66,7 +66,7 @@ test('the page names the library version it was written by', () => {
 test('the header carries the project mark', () => {
   const html = render(sampleSlice);
   assert.equal((html.match(/class="mark"/g) ?? []).length, 1, 'one mark in the header');
-  assert.match(html, /<header>\s*<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"/, 'it opens the header, decorative');
+  assert.match(html, /<header>\s*<div class="brand"><svg class="mark" viewBox="0 0 100 100" aria-hidden="true"/, 'it opens the header with the title, decorative');
 });
 
 test('the six views are offered and cycles is still the default', () => {
@@ -76,7 +76,7 @@ test('the six views are offered and cycles is still the default', () => {
   }
   assert.match(html, /data-view="cycles" aria-selected="true"/, 'cycles opens first');
   assert.match(html, /data-view="areas" aria-selected="false"/, 'the others start unselected');
-  assert.ok(!html.includes('id="reportTab"'), 'the tables live on their own page, not here');
+  assert.ok(html.includes('id="reportTab"'), 'the tables are one tab away');
 });
 
 test('the embedded JSON keeps the slice files, edges and groups', () => {

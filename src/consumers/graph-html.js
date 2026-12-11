@@ -1,7 +1,11 @@
-// The graph page: the import graph of one slice as one self-contained document.
-// Like html.js it is a pure function of the slice - no clock, no machine path, no
-// external reference - and the data is embedded once, as JSON, so the page works
-// offline and two renders of one slice are byte-identical.
+// The human page: one self-contained document that carries both halves of the slice -
+// the picture the owner's pilot drew and the tables behind it - in the pilot's own
+// styling. Like html.js it is a pure function of the slice - no clock, no machine
+// path, no external reference - and the data is embedded once, as JSON, so the page
+// works offline and two renders of one slice are byte-identical.
+//
+// This file owns the page shell, the palette and the interaction; html.js contributes
+// the tables and hands them over as the report section.
 //
 // Four levels read that one payload: files (the full edge set), modules and areas
 // (the same files folded onto their folder), and cycles (the groups of slice.cycles
@@ -122,7 +126,7 @@ function payload(slice) {
   return { fields: FIELDS, files, edges, groups, areas, modules, fileArea, fileModule };
 }
 
-export function render(slice) {
+export function render(slice, report = '') {
   const data = payload(slice);
   // `<` is escaped so no path or warning can close the block early; JSON.parse
   // reads the escape back unchanged.
@@ -139,20 +143,21 @@ export function render(slice) {
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
-header{padding:11px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--card)}
+header{padding:11px 14px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card)}
+.brand{display:flex;align-items:center;gap:9px;flex:0 0 auto}
 h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
 svg.mark{width:28px;height:28px;flex:0 0 auto}
 .ver{font-size:12px;font-weight:400;color:var(--mut);margin-left:6px}
-.sub{color:var(--mut);font-size:13px}
-.tools{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-input[type=search]{background:#0f1216;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:210px;font:inherit;font-size:13px}
+.sub{color:var(--mut);font-size:13px;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tools{margin-left:auto;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+input[type=search]{background:#0f1216;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:176px;font:inherit;font-size:13px}
 input[type=search]:focus{outline:1px solid var(--blue);border-color:var(--blue)}
-button{background:#20262e;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+button{background:#20262e;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--blue);color:var(--blue)}
 button.on{border-color:var(--red);color:var(--red)}
 button[hidden]{display:none}
 button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-.views{display:flex;gap:6px;flex-wrap:wrap}
+.views{display:flex;gap:5px;flex-wrap:wrap}
 #stage{position:relative;overflow:hidden;cursor:grab}
 #stage.dragging{cursor:grabbing}
 svg{width:100%;height:100%;display:block;touch-action:none}
@@ -204,8 +209,32 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .legend i{display:inline-block;width:26px;height:0;border-top:2px solid;margin-right:7px;vertical-align:middle}
 .blank{position:absolute;inset:0;display:grid;place-content:center;gap:.3rem;text-align:center;color:var(--mut);pointer-events:none}
 .blank[hidden]{display:none}
+.report{overflow:auto;padding:22px 14px 60px;background:var(--bg);font-size:14px}
+.report h2{font-size:16px;margin:26px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);font-weight:600}
+.report h2:first-child{margin-top:0}
+.report h2 .hint{font-size:12px;font-weight:400;color:var(--mut);margin-left:10px}
+.report p{margin:6px 0;color:var(--mut)}
+.report table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px}
+.report th,.report td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+.report th{color:var(--mut);font-weight:500}
+.report ul{margin:6px 0;padding-left:20px}
+.report li{margin:3px 0;font-size:13px}
+.report #files td:nth-child(2),.report #files td:nth-child(3),.report #files td:nth-child(4),.report #files td:nth-child(6){text-align:right;font-variant-numeric:tabular-nums}
+/* The two small tables read as lists, not as a page-wide grid: a column of statuses
+   a thousand pixels from its analyzer is a wall. */
+.report #analyzers table,.report #weights table{max-width:760px}
+/* The heat: one band per urgency, read down the sorted list. */
+.report tr.hot>td{background:rgba(229,83,75,.12)}
+.report tr.warm>td{background:rgba(210,153,34,.07)}
+.report tr.hot>td:last-child{color:#ffb3af;font-weight:600}
+.report tr.warm>td:last-child{color:#e5c07b}
+.report .cyc{color:var(--red)}
+.report .red{color:var(--red)}
+.report .num{text-align:right;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
   header{padding:9px 12px;gap:8px}
+  .sub{flex:1 0 100%;white-space:normal;overflow:visible}
+  .report{padding:16px 12px 40px}
   .tools{width:100%;margin-left:0}
   input[type=search]{width:100%;order:-1}
   aside{width:100%}
@@ -217,8 +246,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 <body>
 <div id="app">
   <header>
-    ${MARK}
-    <h1>codetriage<span class="ver">${esc(pkg.version)}</span></h1>
+    <div class="brand">${MARK}<h1>codetriage<span class="ver">${esc(pkg.version)}</span></h1></div>
     <div class="sub" id="caption"></div>
     <div class="tools">
       <input id="q" type="search" placeholder="search a path or a name" aria-label="search a path or a name">
@@ -229,6 +257,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         <button type="button" role="tab" data-view="tangle" aria-selected="false">tangle</button>
         <button type="button" role="tab" data-view="files" aria-selected="false">files</button>
         <button type="button" role="tab" data-view="cycles" aria-selected="true">cycles</button>
+        <button type="button" role="tab" id="reportTab" aria-selected="false">report</button>
       </div>
       <button type="button" id="onlyBad" title="keep only the problematic links on screen">only problematic</button>
       <button type="button" id="back" hidden>&#8592; back</button>
@@ -260,6 +289,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     <div class="footnote" id="note"></div>
     <div class="blank" id="blank" hidden><strong>No import cycles in this slice</strong><span>The other levels are still there.</span></div>
   </div>
+  <section class="report" id="report" hidden>${report}</section>
 </div>
 <script type="application/json" id="data">${json}</script>
 <script>
@@ -1177,6 +1207,9 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         ? 'drag to pan, wheel to zoom \\u00b7 a click opens the neighbourhood of a node'
         : 'hover a node to light its links and fade the rest \\u00b7 click opens it, red dashed is a link in a cycle';
     captionEl.textContent = caption();
+    // The caption gives way to the tools on a narrow header, and then the title says
+    // what the ellipsis hides.
+    captionEl.title = captionEl.textContent;
   }
 
   // Back to a base view, or into a drill: the module whole, or the neighbourhood.
@@ -1192,6 +1225,11 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   }
 
   function show(name) {
+    if (reportEl && !reportEl.hidden) {
+      reportEl.hidden = true;
+      stage.hidden = false;
+      reportTab.setAttribute('aria-selected', 'false');
+    }
     level = name;
     focus = null;
     selected = null;
@@ -1344,6 +1382,17 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
   tabs.forEach(function (tab) {
     tab.addEventListener('click', function () { show(tab.getAttribute('data-view')); });
+  });
+
+  // The report is the other half of the same page: the tables behind the picture.
+  var reportTab = document.getElementById('reportTab');
+  var reportEl = document.getElementById('report');
+  reportTab.addEventListener('click', function () {
+    var on = reportEl.hidden;
+    reportEl.hidden = !on;
+    stage.hidden = on;
+    reportTab.setAttribute('aria-selected', String(on));
+    if (!on) show(level);
   });
 
   window.addEventListener('resize', function () {

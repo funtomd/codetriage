@@ -19,11 +19,11 @@ agent as an MCP tool.
 | | |
 |---|---|
 | Package | `@funtomd/codetriage`, MIT, published on npm |
-| Interfaces | MCP tool `codetriage` (stdio, JSON-RPC 2.0); `codetriage slice`; three files on disk |
+| Interfaces | MCP tool `codetriage` (stdio, JSON-RPC 2.0); `codetriage slice`; two files on disk |
 | Languages | TypeScript, JavaScript, Vue, Python |
-| Output | `metrics.ndjson` (schema `metrics/v1`, one line per file), `triage.html` (the ranked tables) and `graph.html` (the picture) |
+| Output | `metrics.ndjson` (schema `metrics/v1`, one line per file) and `triage.html`, one self-contained page with the picture and the tables |
 | Requires | Node `^22.12`, `^24` or `>=26`; Python 3 with `lizard` is optional |
-| Writes | `metrics.ndjson`, `triage.html` and `graph.html` into `--out`. Agent configs, the skill and command, and a manifest in the user cache only when `setup` or the first-run offer does it |
+| Writes | `metrics.ndjson` and `triage.html` into `--out`. Agent configs, the skill and command, and a manifest in the user cache only when `setup` or the first-run offer does it |
 | Network | none at runtime, no telemetry; `npx` fetches the package and the optional installer fetches Python |
 | Exit codes | `0` ok, `1` degraded import graph, `2` refusal (`E_USAGE`, `E_NO_INPUT`, `E_CONFIG`, `E_REGISTRY_CONFLICT`, `E_WRITE`) |
 
@@ -48,7 +48,7 @@ npx @funtomd/codetriage slice ../repo --out /tmp/triage
 npx @funtomd/codetriage doctor           # which analyzers resolved, and what to do about the rest
 ```
 
-`slice` writes `metrics.ndjson`, `triage.html` and `graph.html` into `--out` (default: the analysed
+`slice` writes `metrics.ndjson` and `triage.html` into `--out` (default: the analysed
 path). It prints nothing to stdout, so it pipes; warnings and one summary line go to stderr:
 
 ```
@@ -59,18 +59,37 @@ A slice of a large repository takes a minute or more, so on a terminal a spinner
 is on and counts the seconds — `| codetriage: dependency-cruiser 12.4s` — and a piped or redirected
 run stays silent until the warnings and the summary.
 
-`triage.html` is the tables a person reads: the counts, the analyzer statuses, the ranking weights,
-every ranked file and the cycle and clone lists, in one self-contained file, no network, no CDN.
+## The human-readable artifacts
 
-`graph.html` is the picture behind those tables, its own self-contained file: six views of the same
-slice — the areas, the module map (one folder per module, with the problem import red and dashed),
-all the module files, the tangle (only the modules in a cycle), every file, and the cycles the
-library has always drawn with their cuts labelled by effect. It opens on the cycles. Hover a block to
-light its imports (green) and importers (amber) while the rest of the page fades; click it to open
-its neighbourhood or, for a module folder, the module whole; the `only problematic` button keeps just
-the links that close a cycle. Drag to pan, wheel to zoom, and the node panel carries score, `loc`,
-`rloc`, `dup_lines`, cycle membership and the four complexity fields, a field nobody measured as `-`,
-never as `0`.
+One command produces both artifacts, and one file is all a person needs to open:
+
+```sh
+npx @funtomd/codetriage slice ../repo --out /tmp/triage
+start /tmp/triage/triage.html        # macOS: open, Linux: xdg-open
+```
+
+- `metrics.ndjson` — the machine artifact: one line per file, schema `metrics/v1`, the same rows the
+  MCP tool serves and the same rows a diff compares.
+- `triage.html` — the human page: the picture and the tables behind it in one self-contained file, no
+  server, no network, no CDN, so it opens from disk and can be committed or mailed as it is.
+
+The page opens on the cycles. The tabs across the top hold six views of the same slice — the areas,
+the module map (one folder per module, with the problem import red and dashed), all the module files,
+the tangle (only the modules in a cycle), every file, and the cycles with their cuts labelled by
+effect — and the `report` tab holds the tables: the counts, the analyzer statuses, the ranking
+weights, every ranked file, the cycles and the clone pairs.
+
+Hover a block to light its imports (green) and importers (amber) while the rest of the page fades;
+click it to open its neighbourhood or, for a module folder, the module whole; `only problematic`
+keeps just the links that close a cycle. Drag to pan, wheel to zoom. In the tables, a row's heat says
+how far up the ranking it sits: **the top 5 % in red, the next 15 % in amber**, and a file inside an
+import cycle carries its `in_cycle` in red. A field nobody measured is `-`, never `0`.
+
+![The cycles: one ring per import cycle, the cuts that would break it labelled](docs/screenshots/triage-cycles.png)
+
+![The module map: one folder per module, a red dashed link closes a cycle](docs/screenshots/triage-module-map.png)
+
+![The report: the ranked files, the top 5 % in red](docs/screenshots/triage-report.png)
 
 ## Agent usage (MCP)
 
