@@ -305,7 +305,7 @@ validated but does not filter yet; use `ignore`.
 
 ## Status
 
-`0.1.3`, published, MIT. Pilot gate passed on three stacks: a NestJS/TypeScript service (3 090 files,
+Published on npm, MIT. Pilot gate passed on three stacks: a NestJS/TypeScript service (3 090 files,
 9 strongly connected components over 45 files, ~15 s), a Nuxt/Vue app (1 411 files, 4 components, 7 s),
 and a Python plus TypeScript repository without `tsconfig` (80 files, warning about unresolved aliases,
 still slices). With `dependency-cruiser` and `jscpd` removed, the run writes `null` fields and exits `1`
