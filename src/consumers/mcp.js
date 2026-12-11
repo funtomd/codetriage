@@ -22,7 +22,11 @@ const WORST_FILES_METRICS = [
   'in_cycle',
 ];
 
-const REPORTS = Object.freeze(['files', 'file', 'cycles', 'duplicates', 'summary', 'all']);
+const REPORTS = Object.freeze(['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all']);
+
+// A per-file edge list is capped: an answer an agent must read, not a dump of the whole
+// graph. The total says how many there were, so a truncated list never reads as "all".
+const EDGE_LIST_CAP = 50;
 
 const TOOLS = [
   {
@@ -30,10 +34,11 @@ const TOOLS = [
     description: [
       'Report on the sliced repository. Pick what to report with the required `report` argument:',
       'summary for the project in one screen (counts, sums, analyzers), files for the worst files only (ranked, capped by n),',
-      'file for one path (record, score, rank, cycle, measured flags), cycles and duplicates for the two structural lists,',
+      'file for one path (record, score, rank, cycle, measured flags), deps for one path (its imports and importers, the cycle it sits in,',
+      'that group edges and the cuts that break it), cycles and duplicates for the two structural lists,',
       'all for an export of every file row as metrics/v1 defines it (no ranking, ~289 KB / 1439 rows and ~675 KB / 3090 rows',
       'on the two pilot repositories, so use it when you want to rank or process the whole set yourself).',
-      '`path` narrows summary, files, duplicates and all to one subtree and names one file for file; it takes a',
+      '`path` narrows summary, files, duplicates and all to one subtree and names one file for file and deps; it takes a',
       'repository-relative prefix, a path that starts with the repository root or with `~`, on Windows or POSIX,',
       'and an answer that was narrowed says which subtree in `scope` (null means the whole repository).',
     ].join(' '),
@@ -313,8 +318,73 @@ function worstFiles(slice, params, runtime) {
   };
 }
 
+function compareBytes(a, b) {
+  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+function sliceEdges(slice) {
+  return Array.isArray(slice?.edges) ? slice.edges : [];
+}
+
+function groupOf(slice, path) {
+  return (slice.cycles ?? []).find((cycle) => Array.isArray(cycle.members) && cycle.members.includes(path)) ?? null;
+}
+
+// The two neighbour lists of one file, sorted, capped, with the true totals, and the
+// cycle summary. Every report that answers about one file reads this, so file and deps
+// cannot disagree about what imports what.
+function graphOf(slice, path) {
+  const imports = new Set();
+  const importedBy = new Set();
+  for (const edge of sliceEdges(slice)) {
+    if (!Array.isArray(edge) || edge.length < 2) continue;
+    const [from, to] = edge;
+    if (from === path) imports.add(to);
+    if (to === path) importedBy.add(from);
+  }
+  const sortedImports = [...imports].sort(compareBytes);
+  const sortedImporters = [...importedBy].sort(compareBytes);
+  const group = groupOf(slice, path);
+  return {
+    imports: sortedImports.slice(0, EDGE_LIST_CAP),
+    importsTotal: sortedImports.length,
+    importedBy: sortedImporters.slice(0, EDGE_LIST_CAP),
+    importedByTotal: sortedImporters.length,
+    scc: group ? { id: group.id ?? null, size: group.members.length } : null,
+  };
+}
+
+function cutsOf(group) {
+  if (!Array.isArray(group.cuts)) return null;
+  return group.cuts.map((cut) => ({ edge: [...cut.edge], components: cut.components, largest: cut.largest }));
+}
+
 function cyclesPayload(slice) {
-  const groups = (slice.cycles ?? []).map((cycle) => ({ kind: cycle.kind, members: [...cycle.members] }));
+  const edges = sliceEdges(slice);
+  const groups = (slice.cycles ?? []).map((cycle) => {
+    const members = [...cycle.members];
+    const memberSet = new Set(members);
+    // A barrel pulled by forty modules must not be merged into its own cycle, so the
+    // count of importers outside the group travels with every member.
+    const externalImporters = {};
+    for (const member of members) externalImporters[member] = 0;
+    for (const edge of edges) {
+      if (!Array.isArray(edge) || edge.length < 2) continue;
+      const [from, to] = edge;
+      if (memberSet.has(from) || !memberSet.has(to)) continue;
+      externalImporters[to] += 1;
+    }
+    const payload = {
+      id: cycle.id ?? null,
+      kind: cycle.kind,
+      members,
+      edges: Array.isArray(cycle.edges) ? cycle.edges.map((edge) => [...edge]) : [],
+      cuts: cutsOf(cycle),
+      externalImporters,
+    };
+    if (payload.cuts === null) payload.note = cycle.note ?? null;
+    return payload;
+  });
   return { total: groups.length, groups };
 }
 
@@ -339,7 +409,7 @@ function duplicatesPayload(slice, params, runtime) {
 // cannot hold two paths that differ only by case, so two matches there is a defect to report, never
 // a guess to make. The payload always carries the slice's own spelling, so a caller that asked in
 // another case learns the real one.
-function fileReport(slice, params, runtime) {
+function resolveFile(slice, params, runtime) {
   const wanted = normalisePath(slice, params.path, runtime);
   if (wanted === '') throw invalidParams('path must be a non-empty repository-relative string');
   const files = Array.isArray(slice.files) ? slice.files : [];
@@ -355,10 +425,15 @@ function fileReport(slice, params, runtime) {
     file = folded[0] ?? null;
   }
   if (file === null) throw unknownFile(wanted, files);
+  return file;
+}
 
-  const ranking = rank({ schema: slice.schema, files });
+function fileReport(slice, params, runtime) {
+  const file = resolveFile(slice, params, runtime);
+
+  const ranking = rank({ schema: slice.schema, files: Array.isArray(slice.files) ? slice.files : [] });
   const position = ranking.files.findIndex((entry) => entry.path === file.path);
-  const group = (slice.cycles ?? []).find((cycle) => Array.isArray(cycle.members) && cycle.members.includes(file.path));
+  const group = groupOf(slice, file.path);
 
   const measured = {};
   for (const field of MEASURED_FIELDS) measured[field] = file[field] !== null && file[field] !== undefined;
@@ -367,10 +442,26 @@ function fileReport(slice, params, runtime) {
     path: file.path,
     record: recordOf(file),
     score: ranking.files[position]?.score ?? 0,
-    rank: { position: position + 1, of: files.length },
+    rank: { position: position + 1, of: (Array.isArray(slice.files) ? slice.files : []).length },
     cycle: group ? { kind: group.kind, members: [...group.members] } : null,
+    ...graphOf(slice, file.path),
     measured,
   };
+}
+
+// One file as the graph sees it: the two neighbour lists, the cycle summary and, when
+// the file sits in a cycle, the whole group with its edges and cuts — the subgraph an
+// agent needs to plan a cut.
+function depsReport(slice, params, runtime) {
+  const file = resolveFile(slice, params, runtime);
+  const group = groupOf(slice, file.path);
+  let cycle = null;
+  if (group) {
+    const cuts = cutsOf(group);
+    cycle = { id: group.id ?? null, members: [...group.members], edges: Array.isArray(group.edges) ? group.edges.map((edge) => [...edge]) : [], cuts };
+    if (cuts === null) cycle.note = group.note ?? null;
+  }
+  return { path: file.path, ...graphOf(slice, file.path), cycle };
 }
 
 // The whole slice in one answer, including what was and was not measured: the analyzer table
@@ -444,6 +535,10 @@ function report(slice, args, runtime) {
   if (name === 'file') {
     if (args.path === undefined) throw invalidParams(`report=file needs a path; ${VALID_REPORTS}`);
     return { report: name, ...fileReport(slice, args, runtime) };
+  }
+  if (name === 'deps') {
+    if (args.path === undefined) throw invalidParams(`report=deps needs a path; ${VALID_REPORTS}`);
+    return { report: name, ...depsReport(slice, args, runtime) };
   }
   if (name === 'files') return { report: name, ...worstFiles(slice, args, runtime) };
   if (name === 'cycles') return { report: name, ...cyclesPayload(slice, args) };

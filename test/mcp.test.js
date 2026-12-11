@@ -10,9 +10,10 @@ import { PassThrough } from 'node:stream';
 
 import { handleLine, serve } from '../src/consumers/mcp.js';
 import { toNdjson } from '../src/core/serialise.js';
+import { enrichCycleGroup, detectCycleGroups, normaliseEdges } from '../src/core/graph.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
 
-const REPORTS = ['files', 'file', 'cycles', 'duplicates', 'summary', 'all'];
+const REPORTS = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all'];
 
 function call(message) {
   return handleLine(sampleSlice, JSON.stringify(message));
@@ -64,12 +65,63 @@ test('report=files ranks with the requested metric and count, wrapped with its n
   assert.ok(typeof payload.files[0].score === 'number');
 });
 
-test('report=cycles returns the groups', () => {
+test('report=cycles returns the groups with their edges, cuts and external importers', () => {
   const payload = payloadOf(report({ report: 'cycles' }));
   assert.equal(payload.report, 'cycles');
   assert.equal(payload.total, 1);
-  assert.deepEqual(payload.groups[0].members, ['src/a.ts', 'src/b.ts']);
+  const [group] = payload.groups;
+  assert.deepEqual(group.members, ['src/a.ts', 'src/b.ts']);
+  assert.equal(group.kind, 'module');
+  assert.match(group.id, /^cycle-[0-9a-f]{12}$/, 'a stable id derived from the members');
+  assert.deepEqual(group.edges, [['src/a.ts', 'src/b.ts'], ['src/b.ts', 'src/a.ts']], 'only edges whose both ends are in the group');
+  assert.deepEqual(group.cuts, [
+    { edge: ['src/a.ts', 'src/b.ts'], components: 2, largest: 1 },
+    { edge: ['src/b.ts', 'src/a.ts'], components: 2, largest: 1 },
+  ], 'each cut names the edge and the split it leaves');
+  assert.deepEqual(group.externalImporters, { 'src/a.ts': 0, 'src/b.ts': 0 });
+  assert.equal('note' in group, false, 'a group inside the cap carries no note');
 });
+
+test('report=cycles counts importers outside the group, never members', () => {
+  // d.ts and e.ts pull a.ts; neither is in the cycle, so a barrel pulled by forty
+  // modules can be told apart from the cycle it sits in.
+  const slice = {
+    ...sampleSlice,
+    edges: [...sampleSlice.edges, ['src/d.ts', 'src/a.ts'], ['src/e.ts', 'src/a.ts'], ['src/a.ts', 'src/b.ts']],
+  };
+  const payload = payloadOf(report({ report: 'cycles' }, slice));
+  assert.deepEqual(payload.groups[0].externalImporters, { 'src/a.ts': 2, 'src/b.ts': 0 });
+});
+
+test('report=cycles answers cuts null with a note for a group over the cap', () => {
+  const big = groupOf31();
+  const payload = payloadOf(report({ report: 'cycles' }, big));
+  const [group] = payload.groups;
+  assert.equal(group.members.length, 31);
+  assert.equal(group.cuts, null);
+  assert.match(group.note, /31 members exceeds the 30-member cap/);
+});
+
+// A ring of 31 files: one strongly connected component, past the cut cap.
+function groupOf31() {
+  const files = Array.from({ length: 31 }, (_, index) => `src/m${String(index).padStart(2, '0')}.ts`);
+  const edges = files.map((file, index) => [file, files[(index + 1) % files.length]]);
+  const rows = files.map((path) => ({ path, language: 'typescript', loc: 1, rloc: 1, complexity: null, logic_complexity: null, max_cx_per_fn: null, long_method: null, in_cycle: true, dup_lines: 0 }));
+  return enrichSlice({ files: rows, edges });
+}
+
+// A slice built by the same helpers the core uses, so its group carries the real
+// id, edges and cuts rather than a hand-written approximation.
+function enrichSlice({ files, edges }) {
+  const sorted = normaliseEdges(edges);
+  const { groups } = detectCycleGroups(sorted);
+  return {
+    ...sampleSlice,
+    files,
+    edges: sorted,
+    cycles: groups.map((group) => enrichCycleGroup(group.kind, group.members, sorted)),
+  };
+}
 
 test('report=duplicates returns the pairs with line ranges', () => {
   const payload = payloadOf(report({ report: 'duplicates' }));
@@ -99,6 +151,12 @@ test('report=file answers the record, score, rank, cycle and measured flags', ()
   assert.ok(typeof payload.score === 'number' && payload.score > 0);
   assert.deepEqual(payload.rank, { position: 1, of: 3 });
   assert.deepEqual(payload.cycle, { kind: 'module', members: ['src/a.ts', 'src/b.ts'] });
+  assert.deepEqual(payload.imports, ['src/b.ts'], 'what this file imports, from the slice edges');
+  assert.equal(payload.importsTotal, 1);
+  assert.deepEqual(payload.importedBy, ['src/b.ts'], 'what imports this file');
+  assert.equal(payload.importedByTotal, 1);
+  assert.equal(payload.scc.size, 2);
+  assert.match(payload.scc.id, /^cycle-[0-9a-f]{12}$/);
   assert.deepEqual(payload.measured, {
     loc: true,
     rloc: true,
@@ -111,9 +169,14 @@ test('report=file answers the record, score, rank, cycle and measured flags', ()
   }, 'a null field is reported as unmeasured, so the agent never reads it as zero');
 });
 
-test('report=file on a file with no cycle answers cycle null and in_cycle unmeasured', () => {
+test('report=file on a file with no cycle answers cycle null, scc null and no edges', () => {
   const payload = payloadOf(report({ report: 'file', path: 'src/c.py' }));
   assert.equal(payload.cycle, null);
+  assert.equal(payload.scc, null);
+  assert.deepEqual(payload.imports, []);
+  assert.deepEqual(payload.importedBy, []);
+  assert.equal(payload.importsTotal, 0);
+  assert.equal(payload.importedByTotal, 0);
   assert.equal(payload.record.in_cycle, null);
   assert.equal(payload.measured.in_cycle, false);
 });
@@ -130,6 +193,59 @@ test('report=file keeps a migrations record null instead of zero', () => {
   assert.equal(payload.record.complexity, null);
   assert.equal(payload.measured.complexity, false, 'unmeasured, not a measured zero');
   assert.equal(payload.measured.loc, true);
+});
+
+test('report=deps answers the neighbours, the scc summary and the whole group', () => {
+  const payload = payloadOf(report({ report: 'deps', path: 'src/a.ts' }));
+  assert.equal(payload.report, 'deps');
+  assert.equal(payload.path, 'src/a.ts');
+  assert.deepEqual(payload.imports, ['src/b.ts']);
+  assert.deepEqual(payload.importedBy, ['src/b.ts']);
+  assert.equal(payload.importsTotal, 1);
+  assert.equal(payload.importedByTotal, 1);
+  assert.equal(payload.scc.size, 2);
+  const group = payload.cycle;
+  assert.equal(group.id, payload.scc.id, 'the scc summary names the same group');
+  assert.deepEqual(group.members, ['src/a.ts', 'src/b.ts']);
+  assert.deepEqual(group.edges, [['src/a.ts', 'src/b.ts'], ['src/b.ts', 'src/a.ts']]);
+  assert.equal(group.cuts.length, 2);
+  assert.equal(group.cuts[0].components, 2);
+  assert.equal(group.cuts[0].largest, 1);
+});
+
+test('report=deps on a file outside any cycle answers cycle null', () => {
+  const payload = payloadOf(report({ report: 'deps', path: 'src/c.py' }));
+  assert.equal(payload.report, 'deps');
+  assert.equal(payload.cycle, null);
+  assert.equal(payload.scc, null);
+});
+
+test('report=deps needs a path and refuses the arguments it does not read', () => {
+  const missing = report({ report: 'deps' });
+  assert.equal(missing.error.code, -32602);
+  assert.match(missing.error.message, /report=deps needs a path/);
+  const metric = report({ report: 'deps', path: 'src/a.ts', metric: 'rloc' });
+  assert.equal(metric.error.code, -32602);
+  assert.match(metric.error.message, /metric and n apply to report=files/);
+  const unknown = report({ report: 'deps', path: 'src/nope.ts' });
+  assert.equal(unknown.error.code, -32602);
+  assert.match(unknown.error.message, /unknown file: src\/nope\.ts/);
+});
+
+test('report=file and deps cap their neighbour lists but keep the totals', () => {
+  const importers = Array.from({ length: 60 }, (_, index) => [`src/imp${String(index).padStart(2, '0')}.ts`, 'src/c.py']);
+  const imports = Array.from({ length: 60 }, (_, index) => ['src/c.py', `src/out${String(index).padStart(2, '0')}.py`]);
+  const slice = { ...sampleSlice, edges: [...sampleSlice.edges, ...importers, ...imports] };
+  const deps = payloadOf(report({ report: 'deps', path: 'src/c.py' }, slice));
+  assert.equal(deps.importedByTotal, 60);
+  assert.equal(deps.importedBy.length, 50);
+  assert.deepEqual(deps.importedBy, [...deps.importedBy].sort(), 'the capped list keeps path order');
+  assert.equal(deps.importsTotal, 60);
+  assert.equal(deps.imports.length, 50);
+  const file = payloadOf(report({ report: 'file', path: 'src/c.py' }, slice));
+  assert.equal(file.importedByTotal, 60);
+  assert.equal(file.importedBy.length, 50);
+  assert.equal(file.importsTotal, 60);
 });
 
 test('report=all returns every row as metrics.ndjson writes it, with no score', () => {
@@ -533,11 +649,12 @@ test('cycles still refuses a path, and metric is still refused outside files', (
   assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric and n apply to report=files/);
 });
 
-test('the tool description names the path forms and the scope field', () => {
+test('the tool description names the path forms, the scope field and deps', () => {
   const frame = call({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
   const { description } = frame.result.tools[0];
   assert.match(description, /`path` narrows summary/);
   assert.match(description, /scope/);
+  assert.match(description, /deps/);
 });
 
 test('every report value answers over the stdio frame path', async () => {
@@ -548,7 +665,7 @@ test('every report value answers over the stdio frame path', async () => {
     collected += chunk.toString('utf8');
   });
   const done = serve(sampleSlice, { input, output });
-  const args = { files: { report: 'files', n: 3 }, file: { report: 'file', path: 'src/a.ts' }, cycles: { report: 'cycles' }, duplicates: { report: 'duplicates' }, summary: { report: 'summary' }, all: { report: 'all' } };
+  const args = { files: { report: 'files', n: 3 }, file: { report: 'file', path: 'src/a.ts' }, deps: { report: 'deps', path: 'src/a.ts' }, cycles: { report: 'cycles' }, duplicates: { report: 'duplicates' }, summary: { report: 'summary' }, all: { report: 'all' } };
   REPORTS.forEach((value, index) => {
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 1, method: 'tools/call', params: { name: 'codetriage', arguments: args[value] } })}\n`);
   });

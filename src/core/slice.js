@@ -11,6 +11,7 @@ import { walk } from './files.js';
 import { createRegistry } from './registry.js';
 import { guard } from './guard.js';
 import { rank } from './rank.js';
+import { enrichCycleGroup, normaliseEdges } from './graph.js';
 import { ConfigError } from '../errors.js';
 
 const FILE_FIELDS = ['loc', 'rloc', 'dup_lines', 'in_cycle', 'complexity', 'logic_complexity', 'max_cx_per_fn', 'long_method'];
@@ -25,7 +26,7 @@ function baseRecord(path, language) {
   return record;
 }
 
-function normalizeCycles(groups) {
+function normalizeCycles(groups, edges) {
   const seen = new Set();
   const out = [];
   for (const group of groups) {
@@ -34,7 +35,10 @@ function normalizeCycles(groups) {
     const key = `${group.kind}:${members.join('\u0000')}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ kind: group.kind ?? 'module', members });
+    // The slice owns the shape of a group: id, members, its own edges and its cuts are
+    // derived here from the one edge set, so no analyzer can publish a group the MCP
+    // reports would contradict.
+    out.push(enrichCycleGroup(group.kind ?? 'module', members, edges));
   }
   out.sort((a, b) => a.members.length - b.members.length || compareBytes(a.members[0] ?? '', b.members[0] ?? ''));
   return out;
@@ -126,7 +130,8 @@ export async function slice(runtime, root, options = {}) {
   }
 
   const fileRecords = [...records.values()].sort((a, b) => compareBytes(a.path, b.path));
-  const normalizedCycles = normalizeCycles(cycles);
+  const edges = normaliseEdges([...edgeSet].map((key) => key.split('\u0000')));
+  const normalizedCycles = normalizeCycles(cycles, edges);
   const normalizedClones = normalizeClones(clones);
   const ranking = rank({ schema: 'metrics/v1', files: fileRecords });
 
@@ -149,6 +154,9 @@ export async function slice(runtime, root, options = {}) {
     // needs it to turn an absolute or a root-prefixed path back into a repository-relative one.
     root: absoluteRoot,
     files: fileRecords,
+    // The import graph beside the records: edges are slice data, never a record field,
+    // so metrics/v1 and metrics.ndjson stay exactly as they were.
+    edges,
     cycles: normalizedCycles,
     clones: normalizedClones,
     meta: {

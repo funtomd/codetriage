@@ -87,6 +87,7 @@ The skill maps plain requests to tool calls, so no special syntax is needed:
 |---|---|
 | "What should I refactor first in this repo?" | `summary`, then `files` with `n: 10` |
 | "Which modules sit in import cycles?" | `cycles` |
+| "How do I break the cycle around `src/a.ts`?" | `deps` with that `path` |
 | "Show the ten most duplicated files" | `files` with `metric: "dup_lines"` |
 | "Which functions are the most complex?" | `files` with `metric: "max_cx_per_fn"` |
 | "Is `src/services/srs.service.ts` worth splitting?" | `file` with that `path` |
@@ -94,7 +95,8 @@ The skill maps plain requests to tool calls, so no special syntax is needed:
 | "Give me every record, I will rank them myself" | `all` |
 
 Two rules decide the answer's shape. A `file` report is verdict-shaped: score, rank position, cycle
-membership, and a `measured` flag per field. The analysis covers the directory the agent runs in, and
+membership, its import neighbours and a `measured` flag per field; `deps` is the same graph shape without the
+record, and carries the whole cycle group when there is one. The analysis covers the directory the agent runs in, and
 `path` narrows any report to a prefix. `path` takes a repository-relative prefix, a path from the
 repository root, or an absolute path inside it — Windows or POSIX, with `\` or `/`, a leading `./` or
 `~`, a trailing `/` — and the root itself, `''` or `.` mean the whole repository; a path outside the root
@@ -111,8 +113,9 @@ One tool, one required argument `report`:
 |---|---|
 | `summary` | Files by language, summed `loc`/`rloc`, cycle and clone counts, unmeasured count per field, every analyzer with status and reason; `path` narrows it to one subtree and `scope` names that subtree (`null` for the whole repository) |
 | `files` | Worst files ranked; `n` (default 20, 1–1000), `metric` (`score`, `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`), `path` prefix. Each record carries its ranked value in `score`, plus the weights used, the total and the excluded count |
-| `file` | One file by `path`: its `metrics/v1` record, score, rank position, cycle group, `measured` flags. An unknown path is refused with up to five closest paths, and the answer carries the slice's own spelling of the path — on a filesystem that ignores case, so does a differently-cased request |
-| `cycles` | Cycle groups (`kind: "module"`) with member chains |
+| `file` | One file by `path`: its `metrics/v1` record, score, rank position, cycle group, `measured` flags, and its `imports`/`importedBy` (sorted, capped at 50, with totals) plus its `scc` summary. An unknown path is refused with up to five closest paths, and the answer carries the slice's own spelling of the path — on a filesystem that ignores case, so does a differently-cased request |
+| `deps` | One file by `path` as the graph sees it: `imports`, `importedBy`, totals, the `scc` summary, and when the file is in a cycle the whole group — `id`, `members`, `edges` and the `cuts` that break it |
+| `cycles` | Cycle groups (`kind: "module"`) with their stable `id`, members, the `edges` inside each group, the `cuts` that break it (edge, resulting components, largest component) and per-member `externalImporters`; past 30 members a group answers `cuts: null` and a note |
 | `duplicates` | Clone pairs with both line ranges; `path` filters |
 | `all` | Every file row as `metrics.ndjson` writes it, no score, no ranking (~290 KB for 1.4k files, ~675 KB for 3.1k); `path` filters |
 
