@@ -1,7 +1,7 @@
-// The human page: one self-contained document that carries both halves of the slice.
-// These tests hold the offline contract (no external reference), the one-page promise
-// (the tables and the graph live in the same file, in the pilot's palette), the
-// content of every block, and the promise that the same slice renders byte-identical.
+// The tables page, its own artifact: these tests hold the offline contract (no
+// external reference), the promise that it carries the tables and never the picture
+// (no canvas, no graph payload, no view tabs), the content of every block, and the
+// promise that the same slice renders byte-identical.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -24,15 +24,24 @@ test('the page names the version it was written by', () => {
   assert.equal((html.match(/class="ver"/g) ?? []).length, 1, 'once, in the title');
 });
 
-test('the report and the graph are one document in the pilot palette', () => {
+test('the tables page carries no graph markup', () => {
   const html = render(sampleSlice);
-  for (const marker of ['<section id="counts">', '<section id="files">', '<section id="cycles">', '<section id="clones">', '<section id="analyzers">']) {
+  assert.ok(!html.includes('<canvas'), 'no canvas');
+  assert.ok(!html.includes('id="gl"'), 'no graph stage');
+  assert.ok(!html.includes('data-view='), 'no view tabs');
+  assert.ok(!html.includes('data-level='), 'no level switches');
+  assert.ok(!html.includes('<script'), 'no script at all');
+  assert.ok(!html.includes('id="data"'), 'no embedded graph payload');
+  assert.ok(!/<svg/i.test(html), 'no svg stage');
+});
+
+test('the four blocks are present with the expected content', () => {
+  const html = render(sampleSlice);
+  for (const marker of ['<section id="counts">', '<section id="files">', '<section id="cycles">', '<section id="clones">', '<section id="analyzers">', '<section id="weights">']) {
     assert.ok(html.includes(marker), `block ${marker}`);
   }
-  assert.ok(html.includes('<script type="application/json" id="data">'), 'the graph payload is in the same file');
-  assert.ok(html.includes('id="gl"'), 'the graph stage is in the same file');
-  assert.ok(/--bg:#0f1216/.test(html), 'the pilot palette');
-  assert.ok(html.includes('codetriage'), 'one title for one page');
+  assert.ok(html.includes('src/a.ts'), 'a file row');
+  assert.ok(html.includes('src/c.py'), 'another file row');
 });
 
 test('every analyzer is listed with its status, and a failing one carries its reason', () => {

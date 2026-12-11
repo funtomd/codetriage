@@ -1,4 +1,4 @@
-// Requirement 1.1/1.3 (the command writes both artifacts and touches nothing else),
+// Requirement 1.1/1.3 (the command writes all three artifacts and touches nothing else),
 // 2.4 (a supported file carries loc and rloc with in_cycle and dup_lines null),
 // 5.1 (a disabled analyzer nulls its fields), 5.2 (a configuration module adds an
 // analyzer whose facts appear), 6.3 (the weights used are recorded), 7.2 (a Python
@@ -56,21 +56,24 @@ test('the library output equals metrics.ndjson the command writes, and the targe
     const code = await sliceCommand({ path: dir, out, config: path.join(dir, 'codetriage.config.json'), stdout, stderr, allowDegraded: true, env: { CODETRIAGE_SKIP_SETUP: '1' } });
 
     assert.equal(code, 0);
-    assert.ok(existsSync(path.join(out, 'metrics.ndjson')));
-    assert.ok(existsSync(path.join(out, 'triage.html')), 'one human page is written');
-    assert.ok(!existsSync(path.join(out, 'graph.html')), 'the human page is one document, not two');
+    assert.ok(existsSync(path.join(out, 'metrics.ndjson')), 'the machine artifact is written');
+    assert.ok(existsSync(path.join(out, 'triage.html')), 'the tables page is written');
+    assert.ok(existsSync(path.join(out, 'graph.html')), 'the graph page is written beside it');
 
     const written = readFileSync(path.join(out, 'metrics.ndjson'), 'utf8');
     const library = await slice(dir, {});
     assert.equal(written, toNdjson(library), 'the file equals the library serialisation');
 
-    const page = readFileSync(path.join(out, 'triage.html'), 'utf8');
+    const tables = readFileSync(path.join(out, 'triage.html'), 'utf8');
+    assert.ok(tables.includes('<section id="files">'), 'triage.html carries the ranked table');
+    assert.ok(!tables.includes('id="data"'), 'and not the graph payload');
+
+    const page = readFileSync(path.join(out, 'graph.html'), 'utf8');
     const block = page.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/);
-    assert.ok(block, 'the human page embeds the graph data');
+    assert.ok(block, 'the graph page embeds its data');
     const data = JSON.parse(block[1]);
     assert.equal(data.files.length, library.files.length, 'every file is a node');
     assert.equal(data.edges.length, library.edges.length, 'every edge is drawn');
-    assert.ok(page.includes('<section id="files">'), 'and the tables are in the same document');
 
     const after = readdirSync(dir, { recursive: true }).sort();
     assert.deepEqual(after, before, 'the target repository gained no file');

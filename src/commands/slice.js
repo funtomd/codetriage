@@ -12,6 +12,7 @@ import { slice as coreSlice } from '../core/slice.js';
 import { builtinAnalyzers } from '../adapters/index.js';
 import { toNdjson } from '../core/serialise.js';
 import { render } from '../consumers/html.js';
+import { render as renderGraph } from '../consumers/graph-html.js';
 import { offerSetup } from '../installer.js';
 import { startSpinner } from '../spinner.js';
 
@@ -43,8 +44,10 @@ export async function run(options) {
     spinner.stage('writing the artifacts');
     runtime.mkdirp(out);
     runtime.writeText(runtime.join(out, 'metrics.ndjson'), toNdjson(assembled));
-    // One page for the human: the picture and the tables behind it, in one document.
+    // Two artifacts for the human, as the pilot had them: triage.html carries the
+    // ranked tables, graph.html the picture behind them.
     runtime.writeText(runtime.join(out, 'triage.html'), render(assembled));
+    runtime.writeText(runtime.join(out, 'graph.html'), renderGraph(assembled));
   } finally {
     await spinner.stop();
   }

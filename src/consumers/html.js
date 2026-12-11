@@ -1,13 +1,12 @@
-// The human page: one self-contained document that carries both halves of the slice -
-// the picture the owner's pilot drew and the tables behind it - in the pilot's own
-// styling. No clock, no machine path, no external reference, so two renders of one
-// slice are byte-identical (architecture.md § Ranking, § Artifacts).
+// The tables page: a pure function from a slice to one self-contained string. Inline
+// styles, no script, no external reference, no timestamp and no machine path, so two
+// renders of one slice are byte-identical (architecture.md § Ranking, § Artifacts).
 //
-// The graph half is graph-html.js: it owns the page shell, the palette and the
-// interaction; this file contributes the tables and hands them over as one section.
+// It carries the ranking, never the picture: the picture is graph.html, its own file.
+
+import pkg from '../../package.json' with { type: 'json' };
 
 import { rank } from '../core/rank.js';
-import { render as renderGraph } from './graph-html.js';
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -41,11 +40,11 @@ export function render(slice) {
 
   const fileRows = rows(files, (file) => [
     esc(file.path),
-    `<span class="num">${show(file.loc)}</span>`,
-    `<span class="num">${show(file.rloc)}</span>`,
-    `<span class="num">${show(file.dup_lines)}</span>`,
+    show(file.loc),
+    show(file.rloc),
+    show(file.dup_lines),
     show(file.in_cycle),
-    `<span class="num">${show(file.score)}</span>`,
+    show(file.score),
   ]);
 
   const cycleRows = cycles
@@ -56,7 +55,41 @@ export function render(slice) {
     .map((clone) => `<li>${esc(clone.a.path)}:${esc(clone.a.start)}-${esc(clone.a.end)} ↔ ${esc(clone.b.path)}:${esc(clone.b.start)}-${esc(clone.b.end)} (${esc(clone.lines)} lines)</li>`)
     .join('');
 
-  const report = `
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>codetriage report</title>
+<style>
+:root{--bg:#0f1216;--card:#171c22;--line:#252c35;--fg:#e6e9ee;--mut:#9aa4b2;--red:#e5534b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:11px 18px;border-bottom:1px solid var(--line);background:var(--card);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
+.ver{font-size:12px;font-weight:400;color:var(--mut);margin-left:6px}
+.sub{color:var(--mut);font-size:13px}
+main{padding:22px 26px 60px;max-width:1400px}
+h2{font-size:16px;margin:26px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);font-weight:600}
+h2:first-child{margin-top:0}
+p{margin:6px 0;color:var(--mut)}
+table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mut);font-weight:500}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+#files td:nth-child(2),#files td:nth-child(3),#files td:nth-child(4),#files td:nth-child(6){text-align:right;font-variant-numeric:tabular-nums}
+.red{color:var(--red)}
+ul{margin:6px 0;padding-left:20px}
+li{margin:3px 0;font-size:13px}
+@media (max-width:640px){header{padding:9px 12px;gap:8px}main{padding:16px 12px 40px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>codetriage<span class="ver">${esc(pkg.version)}</span></h1>
+  <div class="sub">the ranked tables; the picture is graph.html</div>
+</header>
+<main>
 <section id="counts"><h2>Counts</h2>
 <p><b>${esc(counts.files)}</b> files · <b>${esc(counts.cycles)}</b> cycles · <b>${esc(counts.clones)}</b> clone pairs${graph ? ' · <span class="red">the import graph is degraded: cycles were not measured</span>' : ''}</p></section>
 <section id="analyzers"><h2>Analyzers</h2>
@@ -69,9 +102,10 @@ export function render(slice) {
 <ul>${cycleRows || '<li>none</li>'}</ul></section>
 <section id="clones"><h2>Clone pairs</h2>
 <ul>${cloneRows || '<li>none</li>'}</ul></section>
+</main>
+</body>
+</html>
 `;
-
-  return renderGraph(slice, report);
 }
 
 export default render;

@@ -63,13 +63,14 @@ test('the page names the library version it was written by', () => {
   assert.ok(html.includes(`<span class="ver">${pkg.version}</span>`), 'the header carries the version');
 });
 
-test('the four levels are offered and cycles is still the default', () => {
+test('the six views are offered and cycles is still the default', () => {
   const html = render(sampleSlice);
-  for (const level of ['areas', 'modules', 'files', 'cycles']) {
+  for (const level of ['areas', 'modules', 'modfiles', 'tangle', 'files', 'cycles']) {
     assert.ok(html.includes(`data-view="${level}"`), `${level} level`);
   }
   assert.match(html, /data-view="cycles" aria-selected="true"/, 'cycles opens first');
   assert.match(html, /data-view="areas" aria-selected="false"/, 'the others start unselected');
+  assert.ok(!html.includes('id="reportTab"'), 'the tables live on their own page, not here');
 });
 
 test('the embedded JSON keeps the slice files, edges and groups', () => {

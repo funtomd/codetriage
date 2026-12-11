@@ -121,7 +121,7 @@ function payload(slice) {
   return { fields: FIELDS, files, edges, groups, areas, modules, fileArea, fileModule };
 }
 
-export function render(slice, report = '') {
+export function render(slice) {
   const data = payload(slice);
   // `<` is escaped so no path or warning can close the block early; JSON.parse
   // reads the escape back unchanged.
@@ -202,16 +202,6 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 .legend i{display:inline-block;width:26px;height:0;border-top:2px solid;margin-right:7px;vertical-align:middle}
 .blank{position:absolute;inset:0;display:grid;place-content:center;gap:.3rem;text-align:center;color:var(--mut);pointer-events:none}
 .blank[hidden]{display:none}
-.report{overflow:auto;padding:22px 26px 60px;background:var(--bg);font-size:14px}
-.report h2{font-size:16px;margin:26px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);font-weight:600}
-.report h2:first-child{margin-top:0}
-.report p{margin:6px 0;color:var(--mut)}
-.report table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px}
-.report th,.report td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
-.report th{color:var(--mut);font-weight:500}
-.report code{background:#20262e;padding:1px 5px;border-radius:4px;font-size:12.5px}
-.report .red{color:var(--red)}
-.report .num{text-align:right;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
   header{padding:9px 12px;gap:8px}
   .tools{width:100%;margin-left:0}
@@ -236,7 +226,6 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         <button type="button" role="tab" data-view="tangle" aria-selected="false">tangle</button>
         <button type="button" role="tab" data-view="files" aria-selected="false">files</button>
         <button type="button" role="tab" data-view="cycles" aria-selected="true">cycles</button>
-        <button type="button" role="tab" id="reportTab" aria-selected="false">report</button>
       </div>
       <button type="button" id="onlyBad" title="keep only the problematic links on screen">only problematic</button>
       <button type="button" id="back" hidden>&#8592; back</button>
@@ -268,7 +257,6 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     <div class="footnote" id="note"></div>
     <div class="blank" id="blank" hidden><strong>No import cycles in this slice</strong><span>The other levels are still there.</span></div>
   </div>
-  <section class="report" id="report" hidden>${report}</section>
 </div>
 <script type="application/json" id="data">${json}</script>
 <script>
@@ -1201,11 +1189,6 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   }
 
   function show(name) {
-    if (reportEl && !reportEl.hidden) {
-      reportEl.hidden = true;
-      stage.hidden = false;
-      reportTab.setAttribute('aria-selected', 'false');
-    }
     level = name;
     focus = null;
     selected = null;
@@ -1358,17 +1341,6 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
   tabs.forEach(function (tab) {
     tab.addEventListener('click', function () { show(tab.getAttribute('data-view')); });
-  });
-
-  // The report is the other half of the same page: the tables behind the picture.
-  var reportTab = document.getElementById('reportTab');
-  var reportEl = document.getElementById('report');
-  reportTab.addEventListener('click', function () {
-    var on = reportEl.hidden;
-    reportEl.hidden = !on;
-    stage.hidden = on;
-    reportTab.setAttribute('aria-selected', String(on));
-    if (!on) show(level);
   });
 
   window.addEventListener('resize', function () {
