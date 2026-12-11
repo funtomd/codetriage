@@ -139,24 +139,24 @@ export function render(slice, report = '') {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>codetriage</title>
 <style>
-:root{--bg:#0f1216;--card:#171c22;--line:#252c35;--fg:#e6e9ee;--mut:#9aa4b2;--red:#e5534b;--amber:#d29922;--green:#3fb950;--blue:#4493f8}
+:root{--bg:#0d1117;--panel:#161b22;--line:#2b333d;--fg:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--bad:#f85149;--in:#3fb950;--out:#f0883e}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
-header{padding:11px 14px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card)}
+header{padding:11px 14px;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--panel)}
 .brand{display:flex;align-items:center;gap:9px;flex:0 0 auto}
 h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
 svg.mark{width:28px;height:28px;flex:0 0 auto}
 .ver{font-size:12px;font-weight:400;color:var(--mut);margin-left:6px}
 .sub{color:var(--mut);font-size:13px;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tools{margin-left:auto;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
-input[type=search]{background:#0f1216;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:176px;font:inherit;font-size:13px}
-input[type=search]:focus{outline:1px solid var(--blue);border-color:var(--blue)}
-button{background:#20262e;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
-button:hover{border-color:var(--blue);color:var(--blue)}
-button.on{border-color:var(--red);color:var(--red)}
+input[type=search]{background:var(--bg);border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:176px;font:inherit;font-size:13px}
+input[type=search]:focus{outline:1px solid var(--acc);border-color:var(--acc)}
+button{background:#21262d;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 8px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--acc);color:var(--acc)}
+button.on{border-color:var(--bad);color:var(--bad)}
 button[hidden]{display:none}
-button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .views{display:flex;gap:5px;flex-wrap:wrap}
 #stage{position:relative;overflow:hidden;cursor:grab}
 #stage.dragging{cursor:grabbing}
@@ -169,43 +169,43 @@ svg{width:100%;height:100%;display:block;touch-action:none}
 #vp.tiny .node text{display:none}
 #vp.deep .node .t{opacity:1}
 .node .dot{pointer-events:none}
-.edge{fill:none;stroke:#7b8694;stroke-width:1.1;opacity:.32;transition:opacity .12s,stroke .12s}
+.edge{fill:none;stroke:#7d8590;stroke-width:1.1;opacity:.32;transition:opacity .12s,stroke .12s}
 #vp.bulk .node rect,#vp.bulk .edge{transition:none}
 #vp.bulk .edge{stroke-width:1}
 .edge.back{stroke-dasharray:5 3}
-.edge.bad{stroke:var(--red);stroke-width:1.7;stroke-dasharray:6 4;opacity:.75}
+.edge.bad{stroke:var(--bad);stroke-width:1.7;stroke-dasharray:6 4;opacity:.75}
 .dim{opacity:.05!important}
 .node.on rect{stroke:#fff;stroke-width:2}
 .edge.hot{stroke-width:2.1;opacity:1}
-.edge.hot.out{stroke:var(--green)}
-.edge.hot.in{stroke:var(--amber)}
-.edge.hot.bad{stroke:var(--red);stroke-width:2.4;stroke-dasharray:7 4}
-.hull{fill:rgba(68,147,248,.05);stroke:rgba(68,147,248,.3);stroke-width:1;stroke-dasharray:5 4}
+.edge.hot.out{stroke:var(--in)}
+.edge.hot.in{stroke:var(--out)}
+.edge.hot.bad{stroke:var(--bad);stroke-width:2.4;stroke-dasharray:7 4}
+.hull{fill:rgba(88,166,255,.05);stroke:rgba(88,166,255,.3);stroke-width:1;stroke-dasharray:5 4}
 .hullname{fill:var(--mut);font-size:10.5px;text-anchor:middle}
-.cut{fill:none;stroke:var(--amber);stroke-width:1.5;stroke-dasharray:5 3;opacity:.85}
-.cutname{fill:var(--amber);font-size:10.5px;text-anchor:middle;dominant-baseline:middle}
-#tip{position:absolute;pointer-events:none;background:#1b2129f2;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;max-width:430px;opacity:0;transition:opacity .1s}
-#tip b{color:var(--blue)}
-#tip .bad{color:var(--red)}
-aside{position:absolute;top:0;right:0;width:370px;max-width:100%;height:100%;background:var(--card);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .18s;display:flex;flex-direction:column}
+.cut{fill:none;stroke:var(--out);stroke-width:1.5;stroke-dasharray:5 3;opacity:.85}
+.cutname{fill:var(--out);font-size:10.5px;text-anchor:middle;dominant-baseline:middle}
+#tip{position:absolute;pointer-events:none;background:#1c2128f2;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;max-width:430px;opacity:0;transition:opacity .1s}
+#tip b{color:var(--acc)}
+#tip .bad{color:var(--bad)}
+aside{position:absolute;top:0;right:0;width:370px;max-width:100%;height:100%;background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .18s;display:flex;flex-direction:column}
 aside.open{transform:none}
 aside .hd{padding:12px 14px;border-bottom:1px solid var(--line)}
 aside .hd .p{color:var(--mut);font-size:11.5px;word-break:break-all;margin-top:3px}
 aside .bd{overflow:auto;padding:10px 14px 20px}
 aside h3{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:16px 0 8px;font-weight:600}
-aside h3 .hint{text-transform:none;letter-spacing:0;font-weight:400;color:#6b7480;font-size:11.5px}
+aside h3 .hint{text-transform:none;letter-spacing:0;font-weight:400;color:#5b6572;font-size:11.5px}
 aside .it{padding:5px 8px;border-radius:6px;cursor:pointer;font-size:12.5px;display:flex;gap:8px;align-items:baseline}
-aside .it:hover{background:#20262e;color:var(--blue)}
+aside .it:hover{background:#21262d;color:var(--acc)}
 aside .it .d{color:var(--mut);font-size:11px;margin-left:auto;white-space:nowrap}
 aside .it.badp{color:#ffb3af}
-aside .nil{color:var(--mut);font-size:12px}
+aside .empty{color:var(--mut);font-size:12px}
 .stat{display:flex;gap:14px;margin-top:8px;font-size:12px;color:var(--mut);flex-wrap:wrap}
 .stat b{color:var(--fg)}
 dl{display:grid;grid-template-columns:auto 1fr;gap:.28rem 1rem;margin:.5rem 0 0;font-size:12px}
 dt{color:var(--mut)}
 dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
-.footnote{position:absolute;left:14px;bottom:10px;color:#6b7480;font-size:11.5px;max-width:calc(100% - 400px);pointer-events:none}
-.legend{position:absolute;left:14px;top:10px;background:#171c22d9;border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:11.5px;color:var(--mut);display:flex;flex-direction:column;gap:4px;pointer-events:none}
+.footnote{position:absolute;left:14px;bottom:10px;color:#5b6572;font-size:11.5px;max-width:calc(100% - 400px);pointer-events:none}
+.legend{position:absolute;left:14px;top:10px;background:#161b22d9;border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:11.5px;color:var(--mut);display:flex;flex-direction:column;gap:4px;pointer-events:none}
 .legend i{display:inline-block;width:26px;height:0;border-top:2px solid;margin-right:7px;vertical-align:middle}
 .blank{position:absolute;inset:0;display:grid;place-content:center;gap:.3rem;text-align:center;color:var(--mut);pointer-events:none}
 .blank[hidden]{display:none}
@@ -223,13 +223,13 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 /* The two small tables read as lists, not as a page-wide grid: a column of statuses
    a thousand pixels from its analyzer is a wall. */
 .report #analyzers table,.report #weights table{max-width:760px}
-/* The heat: one band per urgency, read down the sorted list. */
-.report tr.hot>td{background:rgba(229,83,75,.12)}
-.report tr.warm>td{background:rgba(210,153,34,.07)}
+/* The heat: one band per urgency, read down the sorted list. One hue, two strengths,
+   so the ramp is a shade of the page's own bad colour and not a third palette. */
+.report tr.hot>td{background:rgba(248,81,73,.13)}
+.report tr.warm>td{background:rgba(248,81,73,.05)}
 .report tr.hot>td:last-child{color:#ffb3af;font-weight:600}
-.report tr.warm>td:last-child{color:#e5c07b}
-.report .cyc{color:var(--red)}
-.report .red{color:var(--red)}
+.report .cyc{color:var(--bad)}
+.report .red{color:var(--bad)}
 .report .num{text-align:right;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
   header{padding:9px 12px;gap:8px}
@@ -270,8 +270,8 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     <canvas id="gl" hidden aria-label="Import graph. Click a node for its connections."></canvas>
     <div class="legend">
       <div><i style="border-color:#3fb950"></i>import &#8212; what this node takes</div>
-      <div><i style="border-color:#d29922"></i>export &#8212; who takes from it</div>
-      <div><i style="border-color:#e5534b;border-top-style:dashed"></i>problem link (in a cycle)</div>
+      <div><i style="border-color:#f0883e"></i>export &#8212; who takes from it</div>
+      <div><i style="border-color:#f85149;border-top-style:dashed"></i>problem link (in a cycle)</div>
     </div>
     <div id="tip"></div>
     <aside id="panel">
@@ -326,16 +326,13 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   var view = null, focus = null, level = 'cycles', query = '';
   var nodeEls = [], edgeEls = [], byId = null, outMap = null, inMap = null, badAdj = null;
 
-  var COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#14b8a6', '#ef4444', '#eab308', '#ec4899'];
-
-  function colorFor(path) {
-    // The pilot took md5 of the first four segments mod 8; FNV-1a is the same idea
-    // without a hash library, and it is just as stable across runs.
-    var key = String(path).split('/').slice(0, 4).join('/');
-    var hash = 2166136261;
-    for (var i = 0; i < key.length; i += 1) { hash ^= key.charCodeAt(i); hash = Math.imul(hash, 16777619); }
-    return COLORS[(hash >>> 0) % COLORS.length];
-  }
+  // The pilot's graph pages carry one palette, and the drawing reads only that one:
+  // the legend, the SVG and the canvas take their colours from here, so a legend line
+  // and the stroke it explains are the same value.
+  var C = {
+    bg: '#0d1117', panel: '#161b22', line: '#2b333d', fg: '#e6edf3', mut: '#8b949e',
+    acc: '#58a6ff', bad: '#f85149', in: '#3fb950', out: '#f0883e', edge: '#7d8590',
+  };
 
   function el(tag, attrs, parent) {
     var node = document.createElementNS(NS, tag);
@@ -442,7 +439,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       return {
         id: at, path: key, key: key,
         label: key === '.' ? '(root)' : shortName(parts.length > 2 ? '\\u2026/' + parts.slice(-2).join('/') : key),
-        x: 0, y: 0, w: 160, h: 26, color: colorFor(key), cyc: 0, ce: 0, ca: 0, files: 0, depth: 0,
+        x: 0, y: 0, w: 160, h: 26, cyc: 0, ce: 0, ca: 0, files: 0, depth: 0,
       };
     });
     FILES.forEach(function (row, at) {
@@ -471,7 +468,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     var nodes = ids.map(function (fileId, n) {
       return {
         id: n, file: fileId, path: pathOf(fileId), label: shortName(baseOf(pathOf(fileId))),
-        x: 0, y: 0, w: 160, h: 26, color: colorFor(pathOf(fileId)), cyc: inCycle(fileId) ? 1 : 0, ce: 0, ca: 0, files: 1,
+        x: 0, y: 0, w: 160, h: 26, cyc: inCycle(fileId) ? 1 : 0, ce: 0, ca: 0, files: 1,
       };
     });
     var at = {};
@@ -591,7 +588,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         nodes[at] = {
           id: at, path: FILES[at][I.path], label: baseOf(FILES[at][I.path]),
           x: sx + Math.cos(angle) * dist - size / 2, y: sy + Math.sin(angle) * dist - size / 2,
-          w: size, h: size, color: colorFor(FILES[at][I.path]), cyc: inCycle(at) ? 1 : 0, ce: 0, ca: 0,
+          w: size, h: size, cyc: inCycle(at) ? 1 : 0, ce: 0, ca: 0,
         };
       }
     });
@@ -648,7 +645,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         var node = {
           id: nodes.length, path: FILES[m][I.path], label: baseOf(FILES[m][I.path]),
           x: cx + Math.cos(angle) * R - size / 2, y: cy + Math.sin(angle) * R - size / 2,
-          w: size, h: size, color: colorFor(FILES[m][I.path]), cyc: 1, ce: 0, ca: 0, ext: 0,
+          w: size, h: size, cyc: 1, ce: 0, ca: 0, ext: 0,
         };
         placed[m] = node;
         nodes.push(node);
@@ -686,7 +683,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         var node = {
           id: nodes.length, path: FILES[entry.from][I.path], label: baseOf(FILES[entry.from][I.path]),
           x: cx + Math.cos(angle) * dist - 4, y: cy + Math.sin(angle) * dist - 4,
-          w: 8, h: 8, color: '#5b6572', cyc: 0, ce: 0, ca: 0, ext: 1,
+          w: 8, h: 8, cyc: 0, ce: 0, ca: 0, ext: 1,
         };
         nodes.push(node);
         entry.to.forEach(function (m) {
@@ -737,7 +734,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       return {
         id: at, path: src.path,
         label: base.mode === 'dots' ? src.path.split('/').slice(-2).join('/') : src.label,
-        x: 0, y: 0, w: 160, h: 26, color: src.color, cyc: src.cyc, ce: 0, ca: 0,
+        x: 0, y: 0, w: 160, h: 26, cyc: src.cyc, ce: 0, ca: 0,
       };
     });
     var edges = [];
@@ -839,13 +836,13 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     var gNodes = el('g', {}, vp);
     view.nodes.forEach(function (n) {
       var g = el('g', { class: 'node', 'data-id': n.id, transform: 'translate(' + n.x + ',' + n.y + ')' }, gNodes);
-      el('rect', { width: n.w, height: n.h, rx: 6, fill: n.color + '2b', stroke: n.color }, g);
+      el('rect', { width: n.w, height: n.h, rx: 6, fill: C.panel, stroke: C.line }, g);
       var text = el('text', {
         x: n.w / 2, y: view.mode === 'dots' ? n.h + 12 : n.h / 2,
         'text-anchor': 'middle', class: view.mode === 'dots' ? 't' : '',
       }, g);
       text.textContent = view.mode === 'dots' ? truncate(n.label, 260) : truncate(n.label, n.w);
-      if (n.cyc) el('circle', { class: 'dot', cx: n.w - 6, cy: 6, r: 3.4, fill: '#f85149' }, g);
+      if (n.cyc) el('circle', { class: 'dot', cx: n.w - 6, cy: 6, r: 3.4, fill: C.bad }, g);
       g.addEventListener('pointerenter', function (ev) { hover(n, ev); });
       g.addEventListener('pointermove', function (ev) { moveTip(ev); });
       g.addEventListener('pointerleave', function () { if (selected === null) clearHi(); tip.style.opacity = 0; });
@@ -890,7 +887,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     if (!canvasMode || !view) return;
     var w = cv.clientWidth || 1, h = cv.clientHeight || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0d1117';
+    ctx.fillStyle = C.bg;
     ctx.fillRect(0, 0, w, h);
     ctx.setTransform(dpr * sc, 0, 0, dpr * sc, dpr * tx, dpr * ty);
 
@@ -927,13 +924,13 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     }
 
     ctx.globalAlpha = 0.05;
-    stroke(quiet, '#7d8590', 1 * s, null);
+    stroke(quiet, C.edge, 1 * s, null);
     ctx.globalAlpha = 1;
     stroke(plain, 'rgba(125,133,144,.32)', 1.1 * s, null);
     stroke(bad, 'rgba(248,81,73,.75)', 1.7 * s, [6 * s, 4 * s]);
-    stroke(hotOut, '#3fb950', 2.1 * s, null);
-    stroke(hotIn, '#f0883e', 2.1 * s, null);
-    stroke(hotBad, '#f85149', 2.4 * s, [7 * s, 4 * s]);
+    stroke(hotOut, C.in, 2.1 * s, null);
+    stroke(hotIn, C.out, 2.1 * s, null);
+    stroke(hotBad, C.bad, 2.4 * s, [7 * s, 4 * s]);
 
     var labels = sc >= 1.1;
     if (labels) ctx.font = (10.5 * s) + 'px -apple-system,"Segoe UI",Roboto,sans-serif';
@@ -947,15 +944,15 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       var ringed = keep !== null && keep[n.id];
       ctx.globalAlpha = shown ? 1 : 0.05;
       roundRect(n.x, n.y, n.w, n.h, Math.min(2, n.w / 2));
-      ctx.fillStyle = n.color + '2b';
+      ctx.fillStyle = C.panel;
       ctx.fill();
-      ctx.strokeStyle = ringed ? '#ffffff' : n.color;
+      ctx.strokeStyle = ringed ? '#fff' : C.line;
       ctx.lineWidth = (ringed ? 2 : 1.2) * s;
       ctx.stroke();
       if (n.cyc) {
         ctx.beginPath();
         ctx.arc(n.x + n.w - 3 * s, n.y + 3 * s, Math.min(2.4 * s, n.w * 0.3), 0, Math.PI * 2);
-        ctx.fillStyle = '#f85149';
+        ctx.fillStyle = C.bad;
         ctx.fill();
       }
       if (labels && shown) {
@@ -968,7 +965,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         }
         if (!clash) {
           taken.push(box);
-          ctx.fillStyle = '#8b949e';
+          ctx.fillStyle = C.mut;
           ctx.fillText(n.label, n.x + n.w / 2, box.b + th / 2);
         }
       }
@@ -993,7 +990,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   function markers() {
     if (MARKERS) return;
     MARKERS = true;
-    [['ar', '#7d8590'], ['arb', '#f85149']].forEach(function (pair) {
+    [['ar', C.edge], ['arb', C.bad]].forEach(function (pair) {
       var m = el('marker', { id: pair[0], viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
       el('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: pair[1] }, m);
     });
@@ -1066,7 +1063,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     tip.appendChild(b);
     tip.appendChild(document.createElement('br'));
     var p = document.createElement('span');
-    p.style.color = '#8b949e';
+    p.style.color = C.mut;
     p.textContent = n.path;
     tip.appendChild(p);
     tip.appendChild(document.createElement('br'));
@@ -1098,7 +1095,13 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
   function fillList(box, ids, fromId) {
     box.textContent = '';
-    if (!ids.length) { box.appendChild(el('div', 'nil', '\\u2014')); return; }
+    if (!ids.length) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '\\u2014';
+      box.appendChild(empty);
+      return;
+    }
     var seen = {};
     ids.forEach(function (id) {
       if (seen[id]) return;

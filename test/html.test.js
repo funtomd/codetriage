@@ -42,7 +42,7 @@ test('the report and the graph are one document in the pilot palette', () => {
   assert.ok(html.includes('<script type="application/json" id="data">'), 'the graph payload is in the same file');
   assert.ok(html.includes('id="gl"'), 'the graph stage is in the same file');
   assert.ok(html.includes('id="reportTab"'), 'the tables are one tab away');
-  assert.ok(/--bg:#0f1216/.test(html), 'the pilot palette');
+  assert.ok(/--bg:#0d1117/.test(html), 'the pilot palette');
 });
 
 test('the ranked files carry the urgency heat, read off the rank', () => {
@@ -54,6 +54,7 @@ test('the ranked files carry the urgency heat, read off the rank', () => {
   assert.ok(html.includes('.report tr.hot>td{'), 'the red band is styled');
   assert.ok(html.includes('<span class="cyc">true</span>'), 'a file in a cycle is marked');
   assert.ok(!html.includes('<span class="cyc">false</span>'), 'a file outside one is not');
+  assert.ok(html.includes('<span class="hint">the top 5% in red'), 'the heat explains itself under the heading');
 });
 
 test('every analyzer is listed with its status, and a failing one carries its reason', () => {

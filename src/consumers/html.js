@@ -74,7 +74,7 @@ export function render(slice) {
 <table><thead><tr><th>analyzer</th><th>status</th><th>reason</th></tr></thead><tbody>${analyzerRows}</tbody></table></section>
 <section id="weights"><h2>Ranking weights</h2>
 <table><thead><tr><th>field</th><th class="num">weight</th></tr></thead><tbody>${weightRows}</tbody></table></section>
-<section id="files"><h2>Ranked files<span class="hint">the top 5% in red, the next 15% in amber; a file in a cycle is red</span></h2>
+<section id="files"><h2>Ranked files<span class="hint">the top 5% in red, the next 15% faintly; a file in a cycle is red</span></h2>
 <table><thead><tr><th>path</th><th class="num">loc</th><th class="num">rloc</th><th class="num">dup_lines</th><th>in_cycle</th><th class="num">score</th></tr></thead><tbody>${fileRows}</tbody></table></section>
 <section id="cycles"><h2>Cycles</h2>
 <ul>${cycleRows || '<li>none</li>'}</ul></section>

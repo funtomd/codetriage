@@ -82,7 +82,7 @@ weights, every ranked file, the cycles and the clone pairs.
 Hover a block to light its imports (green) and importers (amber) while the rest of the page fades;
 click it to open its neighbourhood or, for a module folder, the module whole; `only problematic`
 keeps just the links that close a cycle. Drag to pan, wheel to zoom. In the tables, a row's heat says
-how far up the ranking it sits: **the top 5 % in red, the next 15 % in amber**, and a file inside an
+how far up the ranking it sits: **the top 5 % in red, the next 15 % faintly**, and a file inside an
 import cycle carries its `in_cycle` in red. A field nobody measured is `-`, never `0`.
 
 ![The cycles: one ring per import cycle, the cuts that would break it labelled](docs/screenshots/triage-cycles.png)
