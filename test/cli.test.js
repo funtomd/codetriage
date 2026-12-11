@@ -149,6 +149,29 @@ test('setup hands the parsed agent ids to the command', async () => {
   assert.deepEqual(received.agents, ['claude']);
 });
 
+test('setup takes --adopt-assets and hands it to the command', async () => {
+  assert.equal(parseArgs(['setup', '--adopt-assets']).adoptAssets, true);
+  assert.equal(parseArgs(['setup']).adoptAssets, false, 'no flag means a normal run');
+
+  let received = null;
+  const code = await run(['setup', '--adopt-assets'], {
+    stdout: sink(),
+    stderr: sink(),
+    loadCommand: async () => ({
+      default: async (context) => {
+        received = context;
+        return 0;
+      },
+    }),
+  });
+  assert.equal(code, 0);
+  assert.equal(received.adoptAssets, true);
+
+  const stderr = sink();
+  assert.equal(await run(['doctor', '--adopt-assets'], { stdout: sink(), stderr }), 2);
+  assert.match(stderr.text, /unknown flag: --adopt-assets/, 'the flag belongs to setup only');
+});
+
 test('--help names the agent flag and the valid ids', async () => {
   const stdout = sink();
   assert.equal(await run(['--help'], { stdout, stderr: sink() }), 0);

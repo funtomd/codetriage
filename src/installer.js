@@ -204,6 +204,7 @@ export async function runInstaller(options = {}) {
         stderr: options.stderr ?? process.stderr,
         home: options.home,
         isTTY: options.isTTY,
+        adoptAssets: options.adoptAssets === true,
         agents: options.agents,
         select: options.select,
         stdin: options.stdin,

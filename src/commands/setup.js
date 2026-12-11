@@ -27,6 +27,8 @@ export async function run(options = {}) {
     managers: options.managers,
     // `--agents` narrows the selection and skips the question; otherwise the run asks on a TTY.
     agents: options.agents ?? true,
+    // `--adopt-assets` records the files already on disk instead of reporting them as unrecorded.
+    adoptAssets: options.adoptAssets === true,
     select: options.select,
     stdin: options.stdin ?? process.stdin,
     home: options.home,
