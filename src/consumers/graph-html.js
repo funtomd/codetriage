@@ -21,7 +21,7 @@
 
 import { externalImporterCounts } from '../core/graph.js';
 import { rank } from '../core/rank.js';
-import { areaOf, moduleOf } from '../core/fold.js';
+import { areaOf, dirOf, moduleOf } from '../core/fold.js';
 import { MARK } from './brand.js';
 import pkg from '../../package.json' with { type: 'json' };
 
@@ -44,7 +44,9 @@ function fmtInt(value) {
 
 // A level folds a file onto its folder: the first two segments are an area, the first
 // three a module. The fold itself lives in core/fold.js, which report=group reads too,
-// so the page and the report cannot disagree about which folder a file belongs to.
+// so the page and the report cannot disagree about which folder a file belongs to. The
+// page's script carries no fold of its own: it reads the folder, area and module keys
+// this file computes, by index.
 
 // The one payload the page renders from: files in path order (a node is an index
 // into that list), edges and groups as index pairs. A pair that names a path the
@@ -61,6 +63,11 @@ function payload(slice) {
   const modules = [...new Set(rows.map((file) => moduleOf(file.path)))].sort(comparePaths);
   const areaAt = new Map(areas.map((key, at) => [key, at]));
   const moduleAt = new Map(modules.map((key, at) => [key, at]));
+  // The files level clusters by the whole folder, so its folder per file and the parent
+  // of every folder come from the same fold: the page must not re-derive them.
+  const dirs = [...new Set(rows.map((file) => dirOf(file.path)))].sort(comparePaths);
+  const dirAt = new Map(dirs.map((key, at) => [key, at]));
+  const dirParent = dirs.map((dir) => (dir === '.' ? dirAt.get(dir) : dirAt.get(dirOf(dir)) ?? -1));
 
   const files = rows.map((file) => [
     file.path,
@@ -112,8 +119,9 @@ function payload(slice) {
 
   const fileArea = rows.map((file) => areaAt.get(areaOf(file.path)));
   const fileModule = rows.map((file) => moduleAt.get(moduleOf(file.path)));
+  const fileDir = rows.map((file) => dirAt.get(dirOf(file.path)));
 
-  return { fields: FIELDS, files, edges, groups, areas, modules, fileArea, fileModule };
+  return { fields: FIELDS, files, edges, groups, areas, modules, dirParent, fileArea, fileModule, fileDir };
 }
 
 export function render(slice, report = '') {
@@ -290,6 +298,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   var DATA = JSON.parse(document.getElementById('data').textContent);
   var FILES = DATA.files, EDGES = DATA.edges, GROUPS = DATA.groups;
   var AREAS = DATA.areas, MODULES = DATA.modules, FILE_AREA = DATA.fileArea, FILE_MODULE = DATA.fileModule;
+  var DIR_PARENT = DATA.dirParent, FILE_DIR = DATA.fileDir;
   var I = {};
   DATA.fields.forEach(function (f, n) { I[f] = n; });
 
@@ -354,11 +363,13 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   function fmt(v) { return v === null || v === undefined ? '-' : (typeof v === 'number' ? String(Math.round(v * 1000) / 1000).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' ') : String(v)); }
   function fmtInt(n) { return String(n).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' '); }
   function baseOf(p) { var k = p.lastIndexOf('/'); return k < 0 ? p : p.slice(k + 1); }
-  function dirOf(p) { var k = p.lastIndexOf('/'); return k < 0 ? '.' : p.slice(0, k); }
   function pathOf(i) { return FILES[i][I.path]; }
   function inCycle(i) { return FILES[i][I.in_cycle] === true; }
   function shortName(t) { return t.length > 26 ? t.slice(0, 12) + '\\u2026' + t.slice(-12) : t; }
-  function headOf(p, n) { var dir = dirOf(p); return dir === '.' ? '.' : dir.split('/').slice(0, n).join('/'); }
+  // The folder, area and module a row belongs to are the ones core/fold.js produced and
+  // the payload carries by index: the page never folds a path itself, so a level here
+  // cannot drift from report=group.
+  function moduleOfRow(i) { return MODULES[FILE_MODULE[i]]; }
 
   // --- the four levels ---------------------------------------------------------
 
@@ -491,8 +502,8 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   // src/modules), otherwise null and the generic three-segment fold is used.
   function moduleLayerKeys() {
     var seen = {};
-    FILES.forEach(function (row) {
-      var key = headOf(row[I.path], 3);
+    FILES.forEach(function (row, at) {
+      var key = moduleOfRow(at);
       if (/\\/modules\\/[^/]+$/.test(key) || /^modules\\/[^/]+$/.test(key)) seen[key] = true;
     });
     var keys = Object.keys(seen).sort();
@@ -502,7 +513,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   function layerIndex(keys) {
     var at = {}, index = [];
     keys.forEach(function (key, i) { at[key] = i; });
-    FILES.forEach(function (row, i) { index[i] = at[headOf(row[I.path], 3)]; });
+    FILES.forEach(function (row, i) { index[i] = at[moduleOfRow(i)]; });
     return index;
   }
 
@@ -531,7 +542,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       var keys = layer || MODULES;
       var index = layer ? layerIndex(layer) : FILE_MODULE;
       var inCycleKeys = keys.filter(function (key) {
-        return FILES.some(function (row) { return headOf(row[I.path], 3) === key && row[I.in_cycle] === true; });
+        return FILES.some(function (row, at) { return moduleOfRow(at) === key && row[I.in_cycle] === true; });
       });
       if (!inCycleKeys.length) return levelOf('modules');
       return foldLevel(inCycleKeys, index, 'circular');
@@ -541,9 +552,9 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   }
 
   // One module opened whole: its own files and the links among them.
-  function moduleOf(key) {
+  function moduleLevel(key) {
     var ids = [];
-    FILES.forEach(function (row, at) { if (headOf(row[I.path], 3) === key) ids.push(at); });
+    FILES.forEach(function (row, at) { if (moduleOfRow(at) === key) ids.push(at); });
     if (!ids.length) return null;
     return fileSetLevel(ids);
   }
@@ -554,7 +565,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   function filesLevel() {
     var slots = {}, dirs = [];
     FILES.forEach(function (row, at) {
-      var dir = dirOf(row[I.path]);
+      var dir = FILE_DIR[at];
       var slot = slots[dir];
       if (!slot) { slot = slots[dir] = { dir: dir, files: [], x: 0, y: 0, r: 1 }; dirs.push(slot); }
       slot.files.push(at);
@@ -569,7 +580,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     })(7);
     var centres = {};
     dirs.forEach(function (slot) {
-      var parent = dirOf(slot.dir);
+      var parent = DIR_PARENT[slot.dir];
       var centre = centres[parent] || (centres[parent] = { x: (prng() - 0.5) * 1100, y: (prng() - 0.5) * 800 });
       slot.x = centre.x + (prng() - 0.5) * 140;
       slot.y = centre.y + (prng() - 0.5) * 140;
@@ -839,7 +850,10 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
     var gNodes = el('g', {}, vp);
     view.nodes.forEach(function (n) {
-      var g = el('g', { class: 'node', 'data-id': n.id, transform: 'translate(' + n.x + ',' + n.y + ')' }, gNodes);
+      var attrs = { class: 'node', 'data-id': n.id, transform: 'translate(' + n.x + ',' + n.y + ')' };
+      // The folder key a level node stands for, so a fold can be read off the page.
+      if (n.key !== undefined) attrs['data-key'] = n.key;
+      var g = el('g', attrs, gNodes);
       el('rect', { width: n.w, height: n.h, rx: 6, fill: n.color + '2b', stroke: n.color }, g);
       var text = el('text', {
         x: n.w / 2, y: view.mode === 'dots' ? n.h + 12 : n.h / 2,
@@ -1259,7 +1273,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     // The pilot's module page: a module folder opens whole, its own files and their
     // links. A file opens the neighbourhood the pilot's focus page drew.
     if (level === 'modules' && n.key) {
-      var whole = moduleOf(n.key);
+      var whole = moduleLevel(n.key);
       if (whole) { enter(whole, { level: level, module: n.key }); return; }
     }
     var built = focusOf(view, n.id);
