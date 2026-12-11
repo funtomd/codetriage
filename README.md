@@ -23,7 +23,7 @@ agent as an MCP tool.
 | Languages | TypeScript, JavaScript, Vue, Python |
 | Output | `metrics.ndjson` (schema `metrics/v1`, one line per file), `triage.html` and `graph.html` |
 | Requires | Node `^22.12`, `^24` or `>=26`; Python 3 with `lizard` is optional |
-| Writes | `metrics.ndjson`, `triage.html` and `graph.html` into `--out`. Agent configs and Python only when `setup` or the first-run offer does it |
+| Writes | `metrics.ndjson`, `triage.html` and `graph.html` into `--out`. Agent configs, the skill and command, and a manifest in the user cache only when `setup` or the first-run offer does it |
 | Network | none at runtime, no telemetry; `npx` fetches the package and the optional installer fetches Python |
 | Exit codes | `0` ok, `1` degraded import graph, `2` refusal (`E_USAGE`, `E_NO_INPUT`, `E_CONFIG`, `E_REGISTRY_CONFLICT`, `E_WRITE`) |
 
@@ -85,8 +85,11 @@ Without `setup`, any MCP client takes the entry by hand (Claude Code and Codex s
 ```
 
 `setup` also installs a `codetriage` skill for each selected agent (it tells the agent when to call the
-tool and forbids inventing numbers) and, for opencode, the `/codetriage` command. Existing files that
-differ are reported, never overwritten.
+tool and forbids inventing numbers) and, for opencode, the `/codetriage` command. Both are files we
+manage: every setup writes the sha256 of what it wrote into `installed-files.json` in the user cache
+directory, and a file that still holds that hash is replaced with the new version and reported as
+updated — so a new skill or command reaches you on the next `setup`. A file you edited, or one that was
+installed before that record existed, is left alone and reported, and nothing is ever removed.
 
 The handshake answers immediately; the analysis runs once, on the first `tools/call`, over the
 directory the agent runs in. The server speaks MCP `2025-06-18` (`2026-07-28` if the client asks).

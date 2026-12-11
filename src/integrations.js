@@ -6,6 +6,7 @@
 // reported and left alone. Every command is a value the caller can inject, so a test never
 // touches a real configuration.
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -324,6 +325,53 @@ const BUNDLED = Object.freeze({
 
 const bundledText = (kind) => readFileSync(BUNDLED[kind], 'utf8');
 
+// The record of the files this package wrote: one row per absolute path, holding the sha256 of the
+// bytes written and the version that wrote them. It lives beside the setup decline marker, in the
+// user cache, because it is per-machine state and never part of the scanned repository.
+const MANIFEST_NAME = 'installed-files.json';
+
+// The version this run installs. package.json is always in the tarball, but a read that fails must
+// cost an "unknown" row, never the install step.
+const PACKAGE_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'))?.version ?? 'unknown';
+  } catch {
+    return 'unknown';
+  }
+})();
+
+const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+
+const manifestRow = (text) => ({ sha256: sha256(text), version: PACKAGE_VERSION });
+
+const managedKey = (runtime, file) => (typeof runtime.resolve === 'function' ? runtime.resolve(file) : file);
+
+function manifestFile(runtime) {
+  return runtime.join(runtime.cacheDir(), MANIFEST_NAME);
+}
+
+// The recorded rows, keyed by absolute path. A manifest that cannot be read or parsed yields no
+// rows: every file then reads as a person's file, which is the safe answer and never a write.
+function readManifest(runtime) {
+  try {
+    const file = manifestFile(runtime);
+    if (!runtime.exists(file)) return {};
+    const parsed = JSON.parse(String(runtime.readText(file) ?? ''));
+    return parsed?.files && typeof parsed.files === 'object' ? parsed.files : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveManifest(runtime, files) {
+  try {
+    runtime.mkdirp(runtime.cacheDir());
+    runtime.writeText(manifestFile(runtime), `${JSON.stringify({ files }, null, 2)}\n`);
+  } catch {
+    // an unwritable cache costs one "differs" report on the next run, never a failed run
+  }
+}
+
 export function assetTargets(runtime, agent, home, env = {}) {
   const root = configRoot(runtime, agent, home, env);
   const targets = [{ kind: 'skill', label: `skill ${SERVER_NAME}`, path: runtime.join(root, 'skills', SERVER_NAME, 'SKILL.md') }];
@@ -333,9 +381,12 @@ export function assetTargets(runtime, agent, home, env = {}) {
   return targets;
 }
 
-// The same rules as the server entry: created when absent, byte-identical counts as ours,
-// a file that differs is reported and left alone, and nothing is ever removed.
-export function installAsset(runtime, target, text) {
+// A file is ours to replace only while it still holds the bytes this package wrote: the manifest
+// remembers that hash, so an untouched file from an older version is updated, an edited one is left
+// alone, and a file with no row at all (written before the record existed, or by hand) is a
+// person's file. Nothing is ever removed, and a failed read never causes a write. `recorded` is the
+// manifest row for this path, and `row` comes back only when the recorded state has to change.
+export function installAsset(runtime, target, text, recorded) {
   if (runtime.exists(target.path)) {
     let current;
     try {
@@ -343,8 +394,25 @@ export function installAsset(runtime, target, text) {
     } catch {
       return { ...target, action: 'skipped', detail: `${target.path} could not be read` };
     }
-    if (current === text) return { ...target, action: 'already', detail: target.path };
-    return { ...target, action: 'skipped', detail: `${target.path} differs` };
+    if (current === text) {
+      // Byte-identical, so ours; a stale or missing row is healed rather than reported.
+      return { ...target, action: 'already', detail: target.path, row: recorded?.sha256 === sha256(current) ? null : manifestRow(text) };
+    }
+    if (recorded?.sha256 !== sha256(current)) {
+      return {
+        ...target,
+        action: 'skipped',
+        detail: recorded
+          ? `${target.path} differs; it was edited after it was installed, so it was not replaced`
+          : `${target.path} differs, and no earlier version recorded writing it`,
+      };
+    }
+    try {
+      runtime.writeText(target.path, text);
+    } catch (error) {
+      return { ...target, action: 'failed', detail: `${target.path}: ${error?.message ?? error}` };
+    }
+    return { ...target, action: 'updated', detail: target.path, row: manifestRow(text) };
   }
   try {
     runtime.mkdirp(runtime.dirname(target.path));
@@ -352,12 +420,13 @@ export function installAsset(runtime, target, text) {
   } catch (error) {
     return { ...target, action: 'failed', detail: `${target.path}: ${error?.message ?? error}` };
   }
-  return { ...target, action: 'installed', detail: target.path };
+  return { ...target, action: 'installed', detail: target.path, row: manifestRow(text) };
 }
 
 function assetRow(agent, asset) {
   const say = {
     installed: () => `${asset.label} installed: ${asset.detail}`,
+    updated: () => `${asset.label} updated: ${asset.detail}`,
     already: () => `${asset.label} already installed; nothing written (${asset.detail})`,
     skipped: () => `${asset.label} left alone: ${asset.detail}`,
     failed: () => `${asset.label} could not be installed: ${asset.detail}`,
@@ -434,14 +503,22 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   // The skill and the command land in the same step as the server entry, for the same agents:
   // a registration that failed for the CLI leaves the agent's skill in place, because the skill
   // is what a person sees in the agent, and reporting it is the point.
+  const files = readManifest(runtime);
+  let recorded = false;
   const assets = [];
   for (const result of results) {
     for (const target of assetTargets(runtime, result.agent, resolvedHome, env)) {
-      const asset = installAsset(runtime, target, text[target.kind]);
+      const key = managedKey(runtime, target.path);
+      const { row: entry, ...asset } = installAsset(runtime, target, text[target.kind], files[key]);
+      if (entry) {
+        files[key] = entry;
+        recorded = true;
+      }
       assets.push({ agent: result.agent.id, ...asset });
       write(assetRow(result.agent, asset));
     }
   }
+  if (recorded) saveManifest(runtime, files);
   return { results, assets, skipped: false };
 }
 

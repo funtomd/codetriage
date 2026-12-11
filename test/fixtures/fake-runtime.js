@@ -136,3 +136,23 @@ export function makeRuntime(options = {}) {
     },
   };
 }
+
+// A fake home and a fake cache: every file the install step writes is a row in `files`, keyed by
+// POSIX-normalised absolute path, so a second run can be checked byte for byte and nothing here
+// touches a real configuration.
+export function makeMemoryRuntime({ path = { opencode: true, claude: true, codex: true }, agents = {}, files = new Map(), cacheDir } = {}) {
+  const base = makeRuntime({ where: path, cacheDir, agents: { opencode: 'absent', claude: 'absent', codex: 'absent', ...agents } });
+  const norm = (target) => String(target).replace(/\\/g, '/');
+  const dirs = [];
+  let writes = 0;
+  return {
+    ...base,
+    files,
+    dirs,
+    get writes() { return writes; },
+    exists: (target) => files.has(norm(target)) || base.exists(target),
+    readText: (target) => (files.has(norm(target)) ? files.get(norm(target)) : base.readText(target)),
+    writeText: (target, text) => { writes += 1; files.set(norm(target), text); },
+    mkdirp: (target) => { dirs.push(norm(target)); },
+  };
+}

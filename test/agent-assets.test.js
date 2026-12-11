@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { installIntegrations } from '../src/integrations.js';
-import { makeRuntime } from './fixtures/fake-runtime.js';
+import { makeMemoryRuntime } from './fixtures/fake-runtime.js';
 
 const HOME = 'C:/home';
 const SKILL = `${HOME}/.config/opencode/skills/codetriage/SKILL.md`;
@@ -23,25 +23,6 @@ function sink() {
   return { write(chunk) { text += chunk; return true; }, get text() { return text; } };
 }
 
-// A fake home: the three config roots hang under HOME and every file the step writes is a row
-// in `files`, so a second run can be checked byte for byte.
-function memoryRuntime({ path = { opencode: true, claude: true, codex: true }, agents = {}, files = new Map() } = {}) {
-  const base = makeRuntime({ where: path, agents: { opencode: 'absent', claude: 'absent', codex: 'absent', ...agents } });
-  const norm = (target) => String(target).replace(/\\/g, '/');
-  const dirs = [];
-  let writes = 0;
-  return {
-    ...base,
-    files,
-    dirs,
-    get writes() { return writes; },
-    exists: (target) => files.has(norm(target)) || base.exists(target),
-    readText: (target) => (files.has(norm(target)) ? files.get(norm(target)) : base.readText(target)),
-    writeText: (target, text) => { writes += 1; files.set(norm(target), text); },
-    mkdirp: (target) => { dirs.push(norm(target)); },
-  };
-}
-
 async function install(runtime, options = {}) {
   const stdout = sink();
   const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME, ...options });
@@ -49,7 +30,7 @@ async function install(runtime, options = {}) {
 }
 
 test('the skill lands for every selected agent, the command only for opencode', async () => {
-  const runtime = memoryRuntime();
+  const runtime = makeMemoryRuntime();
   const { result, stdout } = await install(runtime);
 
   assert.equal(runtime.files.get(SKILL), shipped('skills/codetriage/SKILL.md'));
@@ -111,14 +92,14 @@ test('the shipped command routes by argument shape and names the graph sources',
 });
 
 test('the parent directories are created, including one the agent did not have', async () => {
-  const runtime = memoryRuntime();
+  const runtime = makeMemoryRuntime();
   await install(runtime);
   assert.ok(runtime.dirs.some((dir) => dir.endsWith('/.config/opencode/commands')), 'the commands directory is created');
   assert.ok(runtime.dirs.some((dir) => dir.endsWith('/.config/opencode/skills/codetriage')), 'the skill directory is created');
 });
 
 test('a second run writes no byte and says the files are already ours', async () => {
-  const runtime = memoryRuntime();
+  const runtime = makeMemoryRuntime();
   await install(runtime);
   const after = runtime.writes;
 
@@ -129,7 +110,7 @@ test('a second run writes no byte and says the files are already ours', async ()
 });
 
 test('a file a person wrote is reported and left alone', async () => {
-  const runtime = memoryRuntime({ files: new Map([[SKILL, 'my own skill\n']]) });
+  const runtime = makeMemoryRuntime({ files: new Map([[SKILL, 'my own skill\n']]) });
   const { result, stdout } = await install(runtime);
 
   const skill = result.assets.find((entry) => entry.kind === 'skill' && entry.agent === 'opencode');
@@ -140,22 +121,25 @@ test('a file a person wrote is reported and left alone', async () => {
 });
 
 test('only the selected agents get a skill, and unselected roots stay empty', async () => {
-  const runtime = memoryRuntime();
+  const runtime = makeMemoryRuntime();
   const { result } = await install(runtime, { agents: ['codex'] });
-  assert.deepEqual([...runtime.files.keys()], [CODEX_SKILL]);
+  assert.ok(runtime.files.has(CODEX_SKILL), 'the selected agent got its skill');
+  assert.ok(!runtime.files.has(SKILL), 'an unselected opencode root stays empty');
+  assert.ok(!runtime.files.has(COMMAND));
+  assert.ok(!runtime.files.has(CLAUDE_SKILL));
   assert.deepEqual(result.assets.map((entry) => entry.agent), ['codex']);
 });
 
 test('a skipped or dry run writes no asset at all', async () => {
   for (const options of [{ env: { CI: 'true' } }, { dryRun: true }]) {
-    const runtime = memoryRuntime();
+    const runtime = makeMemoryRuntime();
     await install(runtime, options);
     assert.equal(runtime.files.size, 0, JSON.stringify(options));
   }
 });
 
 test('an aborted picker writes neither the server entry nor an asset', async () => {
-  const runtime = memoryRuntime();
+  const runtime = makeMemoryRuntime();
   const stdout = sink();
   const result = await installIntegrations({
     runtime,
