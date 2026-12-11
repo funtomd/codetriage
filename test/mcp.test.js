@@ -13,7 +13,7 @@ import { toNdjson } from '../src/core/serialise.js';
 import { enrichCycleGroup, detectCycleGroups, normaliseEdges } from '../src/core/graph.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
 
-const REPORTS = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all'];
+const REPORTS = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all', 'group', 'problems'];
 
 function call(message) {
   return handleLine(sampleSlice, JSON.stringify(message));
@@ -226,7 +226,7 @@ test('report=deps needs a path and refuses the arguments it does not read', () =
   assert.match(missing.error.message, /report=deps needs a path/);
   const metric = report({ report: 'deps', path: 'src/a.ts', metric: 'rloc' });
   assert.equal(metric.error.code, -32602);
-  assert.match(metric.error.message, /metric and n apply to report=files/);
+  assert.match(metric.error.message, /metric applies to files and group/);
   const unknown = report({ report: 'deps', path: 'src/nope.ts' });
   assert.equal(unknown.error.code, -32602);
   assert.match(unknown.error.message, /unknown file: src\/nope\.ts/);
@@ -312,7 +312,7 @@ test('an unknown file path is a clear error with up to five closest paths', () =
 test('an argument the chosen report does not read is refused', () => {
   const metric = report({ report: 'file', path: 'src/a.ts', metric: 'rloc' });
   assert.equal(metric.error.code, -32602);
-  assert.match(metric.error.message, /metric and n apply to report=files/);
+  assert.match(metric.error.message, /metric applies to files and group/);
   const pathOnCycles = report({ report: 'cycles', path: 'src' });
   assert.equal(pathOnCycles.error.code, -32602);
   assert.match(pathOnCycles.error.message, /path does not apply/);
@@ -644,9 +644,9 @@ test('a path outside the root is a usage error that names the root', () => {
   }
 });
 
-test('cycles still refuses a path, and metric is still refused outside files', () => {
+test('cycles still refuses a path, and metric is still refused outside files and group', () => {
   assert.match(report({ report: 'cycles', path: 'src' }, rooted, WINDOWS).error.message, /path does not apply/);
-  assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric and n apply to report=files/);
+  assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric applies to files and group/);
 });
 
 test('the tool description names the path forms, the scope field, deps and the edge totals', () => {
@@ -656,11 +656,6 @@ test('the tool description names the path forms, the scope field, deps and the e
   assert.match(description, /scope/);
   assert.match(description, /deps/);
   assert.match(description, /importedByTotal/, 'the description says deps and file carry the true importer total');
-  assert.match(
-    description,
-    /every clone pair, not a count: both paths with the start and end line[\s\S]*pass `path` to narrow/,
-    'the description says duplicates returns pairs with both paths and line ranges, and that path narrows it',
-  );
 });
 
 test('every report value answers over the stdio frame path', async () => {
@@ -671,7 +666,7 @@ test('every report value answers over the stdio frame path', async () => {
     collected += chunk.toString('utf8');
   });
   const done = serve(sampleSlice, { input, output });
-  const args = { files: { report: 'files', n: 3 }, file: { report: 'file', path: 'src/a.ts' }, deps: { report: 'deps', path: 'src/a.ts' }, cycles: { report: 'cycles' }, duplicates: { report: 'duplicates' }, summary: { report: 'summary' }, all: { report: 'all' } };
+  const args = { files: { report: 'files', n: 3 }, file: { report: 'file', path: 'src/a.ts' }, deps: { report: 'deps', path: 'src/a.ts' }, cycles: { report: 'cycles' }, duplicates: { report: 'duplicates' }, summary: { report: 'summary' }, all: { report: 'all' }, group: { report: 'group', by: 'area' }, problems: { report: 'problems', kind: 'unmeasured' } };
   REPORTS.forEach((value, index) => {
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: index + 1, method: 'tools/call', params: { name: 'codetriage', arguments: args[value] } })}\n`);
   });

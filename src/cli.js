@@ -21,9 +21,11 @@ Usage:
   codetriage --help
   codetriage --version
 
-path defaults to "." and --out defaults to path. The configuration file defaults to
-<path>/codetriage.config.json and is optional. setup asks which detected agents should
-get the MCP server; --agents skips that question (valid ids: ${AGENT_IDS.join(', ')}).`;
+path defaults to "." — the current directory. \`slice\` writes its artifacts to ./.codetriage
+(created if missing), so they stay out of the repository root, and --out names another
+directory. The configuration file defaults to <path>/codetriage.config.json and is
+optional. setup asks which detected agents should get the MCP server; --agents skips that
+question (valid ids: ${AGENT_IDS.join(', ')}).`;
 
 function takeValue(rest, index, flag) {
   const value = rest[index];
@@ -78,7 +80,7 @@ export function parseArgs(argv) {
   }
 
   let target = null;
-  let out = null;
+  let out;
   let config = null;
   let allowDegraded = false;
 
@@ -107,7 +109,9 @@ export function parseArgs(argv) {
   return {
     command,
     path: targetPath,
-    out: out ?? targetPath,
+    // --out is the slice command's own default when absent: ./.codetriage, not the analysed
+    // path, so a bare `codetriage slice` keeps the artifacts out of the repository root.
+    out,
     config: config ?? path.join(targetPath, 'codetriage.config.json'),
     allowDegraded,
   };

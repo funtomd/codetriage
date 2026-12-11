@@ -1,5 +1,5 @@
 // The slice command: a thin shell over the library. It assembles one slice, writes
-// metrics.ndjson and triage.html into --out (created when missing), prints
+// metrics.ndjson, triage.html and report.md into --out (created when missing), prints
 // the warnings and a summary to stderr, and writes nothing to stdout. A degraded import
 // graph (a graph producer that is not healthy for a language present) does not look
 // clean: the command still writes the artifacts but exits non-zero unless
@@ -12,14 +12,23 @@ import { slice as coreSlice } from '../core/slice.js';
 import { builtinAnalyzers } from '../adapters/index.js';
 import { toNdjson } from '../core/serialise.js';
 import { render } from '../consumers/html.js';
+import { renderReport } from '../consumers/report-md.js';
 import { offerSetup } from '../installer.js';
 import { startSpinner } from '../spinner.js';
 
+// Where the artifacts go when --out is absent: inside the invocation directory, so a bare
+// `codetriage slice` never scatters files through the repository root.
+const DEFAULT_OUT = '.codetriage';
+
 export async function run(options) {
   const target = options.path ?? '.';
-  const out = options.out ?? target;
   const stderr = options.stderr ?? process.stderr;
   const runtime = options.runtime ?? createRuntime();
+  // The default keeps the artifacts out of the repository root: one directory of their
+  // own, beside where the command was invoked. --out still overrides it verbatim.
+  const cwd = options.cwd ?? process.cwd();
+  const out = options.out ?? runtime.join(cwd, DEFAULT_OUT);
+  const writtenTo = options.out ?? DEFAULT_OUT;
   const analyzers = options.analyzers ?? builtinAnalyzers;
 
   // The install offer lives here, not only in postinstall: current npm does not run
@@ -45,6 +54,8 @@ export async function run(options) {
     runtime.writeText(runtime.join(out, 'metrics.ndjson'), toNdjson(assembled));
     // One page for the human: the picture and the tables behind it, in one document.
     runtime.writeText(runtime.join(out, 'triage.html'), render(assembled));
+    // And the tables on their own, for an agent to show without reading anything first.
+    runtime.writeText(runtime.join(out, 'report.md'), renderReport(assembled));
   } finally {
     await spinner.stop();
   }
@@ -61,7 +72,7 @@ export async function run(options) {
 
   const { files, cycles, clones } = assembled.meta.counts;
   const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-  stderr.write(`${files} files, ${cycles} cycles, ${clones} clone pairs written to ${out} in ${elapsedMs.toFixed(0)} ms\n`);
+  stderr.write(`${files} files, ${cycles} cycles, ${clones} clone pairs written to ${writtenTo} in ${elapsedMs.toFixed(0)} ms\n`);
 
   return degraded && !options.allowDegraded ? 1 : 0;
 }

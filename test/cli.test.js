@@ -86,7 +86,7 @@ test('a bare slice falls back to the working directory', async () => {
   });
   assert.equal(code, 0);
   assert.equal(received.path, '.');
-  assert.equal(received.out, '.');
+  assert.equal(received.out, undefined, 'no --out: the slice command owns the default (./.codetriage)');
 });
 
 test('a path that is not a directory is E_NO_INPUT exit 2 and writes nothing', async () => {
@@ -103,15 +103,19 @@ test('a path that is not a directory is E_NO_INPUT exit 2 and writes nothing', a
   assert.equal(stdout.text, '');
 });
 
-test('parseArgs defaults path to ".", out to path and config to <path>/codetriage.config.json', () => {
+test('parseArgs defaults path to ".", leaves --out to the command and config to <path>/codetriage.config.json', () => {
   const parsed = parseArgs(['slice', 'src', '--out', 'dist']);
   assert.equal(parsed.path, 'src');
   assert.equal(parsed.out, 'dist');
   assert.ok(parsed.config.endsWith('codetriage.config.json'));
 
-  const bare = parseArgs(['mcp']);
+  const bare = parseArgs(['slice']);
   assert.equal(bare.path, '.');
-  assert.equal(bare.out, '.');
+  assert.equal(bare.out, undefined, 'absent --out is the slice command\'s default, not the analysed path');
+
+  const server = parseArgs(['mcp']);
+  assert.equal(server.path, '.');
+  assert.equal(server.out, undefined);
 });
 
 test('setup takes --agents and an unknown id is E_USAGE naming the valid ones', async () => {

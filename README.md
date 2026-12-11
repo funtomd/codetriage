@@ -19,11 +19,11 @@ agent as an MCP tool.
 | | |
 |---|---|
 | Package | `@funtomd/codetriage`, MIT, published on npm |
-| Interfaces | MCP tool `codetriage` (stdio, JSON-RPC 2.0); `codetriage slice`; two files on disk |
+| Interfaces | MCP tool `codetriage` (stdio, JSON-RPC 2.0); `codetriage slice`; three files on disk |
 | Languages | TypeScript, JavaScript, Vue, Python |
-| Output | `metrics.ndjson` (schema `metrics/v1`, one line per file) and `triage.html`, one self-contained page with the picture and the tables |
+| Output | `metrics.ndjson` (schema `metrics/v1`, one line per file), `triage.html`, one self-contained page with the picture and the tables, and `report.md`, the same tables as compact Markdown |
 | Requires | Node `^22.12`, `^24` or `>=26`; Python 3 with `lizard` is optional |
-| Writes | `metrics.ndjson` and `triage.html` into `--out`. Agent configs, the skill and command, and a manifest in the user cache only when `setup` or the first-run offer does it |
+| Writes | `metrics.ndjson`, `triage.html` and `report.md` into `--out` (default `./.codetriage`). Agent configs, the skill and command, and a manifest in the user cache only when `setup` or the first-run offer does it |
 | Network | none at runtime, no telemetry; `npx` fetches the package and the optional installer fetches Python |
 | Exit codes | `0` ok, `1` degraded import graph, `2` refusal (`E_USAGE`, `E_NO_INPUT`, `E_CONFIG`, `E_REGISTRY_CONFLICT`, `E_WRITE`) |
 
@@ -43,16 +43,19 @@ The analyzers that produce these numbers each cover one axis (`dependency-cruise
 ## Quick start
 
 ```sh
-npx @funtomd/codetriage slice            # analyse the current directory
-npx @funtomd/codetriage slice ../repo --out /tmp/triage
+npx @funtomd/codetriage slice            # slice the current directory; artifacts go to ./.codetriage
+npx @funtomd/codetriage slice ../repo    # any path; the artifacts still go to ./.codetriage here
+npx @funtomd/codetriage slice ../repo --out /tmp/triage   # --out is the exception: name your own directory
 npx @funtomd/codetriage doctor           # which analyzers resolved, and what to do about the rest
 ```
 
-`slice` writes `metrics.ndjson` and `triage.html` into `--out` (default: the analysed
-path). It prints nothing to stdout, so it pipes; warnings and one summary line go to stderr:
+`slice` writes `metrics.ndjson`, `triage.html` and `report.md` into `--out` (default: `./.codetriage`
+beside where you ran the command, created if missing, so nothing lands in the repository root). It
+prints nothing to stdout, so it pipes; warnings and one summary line go to stderr, naming the
+directory it wrote to:
 
 ```
-1411 files, 4 cycles, 925 clone pairs written to . in 6988 ms
+1411 files, 4 cycles, 925 clone pairs written to .codetriage in 6988 ms
 ```
 
 A slice of a large repository takes a minute or more, so on a terminal a spinner names the stage it
@@ -61,17 +64,24 @@ run stays silent until the warnings and the summary.
 
 ## The human-readable artifacts
 
-One command produces both artifacts, and one file is all a person needs to open:
+One command produces every artifact, into `./.codetriage` by default, and one file is all a person
+needs to open:
 
 ```sh
-npx @funtomd/codetriage slice ../repo --out /tmp/triage
-start /tmp/triage/triage.html        # macOS: open, Linux: xdg-open
+npx @funtomd/codetriage slice          # slice what you are standing in
+start .codetriage/triage.html          # macOS: open, Linux: xdg-open
 ```
+
+`--out <dir>` names another directory when you want the artifacts somewhere else.
 
 - `metrics.ndjson` — the machine artifact: one line per file, schema `metrics/v1`, the same rows the
   MCP tool serves and the same rows a diff compares.
 - `triage.html` — the human page: the picture and the tables behind it in one self-contained file, no
   server, no network, no CDN, so it opens from disk and can be committed or mailed as it is.
+- `report.md` — the same tables as compact Markdown, ready to show: the counts, the top five per
+  metric, the areas, every cycle with its best cut, and the duplicate hotspots. Under 60 KB on a
+  3 090-file slice, so an agent can read the overview without loading the artifact and then drill
+  with `report: "files"`, `report: "group"` or `report: "problems"`.
 
 The page opens on the cycles. The tabs across the top hold six views of the same slice — the areas,
 the module map (one folder per module, with the problem import red and dashed), all the module files,
@@ -155,6 +165,9 @@ The skill maps plain requests to tool calls, so no special syntax is needed:
 | "How do I break the cycle around `src/a.ts`?" | `deps` with that `path` |
 | "Show the ten most duplicated files" | `files` with `metric: "dup_lines"` |
 | "Which functions are the most complex?" | `files` with `metric: "max_cx_per_fn"` |
+| "The files between 300 and 900 duplicated lines" | `files` with `metric: "dup_lines"`, `min: 300`, `max: 900` |
+| "Which area is the worst?" | `group` with `by: "area"` |
+| "Which files did nobody measure?" | `problems` with `kind: "unmeasured"` |
 | "Is `src/services/srs.service.ts` worth splitting?" | `file` with that `path` |
 | "Did my change make `src/api/users.ts` more complex?" | `file`, or `slice` plus a diff of `metrics.ndjson` |
 | "Give me every record, I will rank them myself" | `all` |
@@ -177,15 +190,18 @@ One tool, one required argument `report`:
 | `report` | Returns |
 |---|---|
 | `summary` | Files by language, summed `loc`/`rloc`, cycle and clone counts, unmeasured count per field, every analyzer with status and reason; `path` narrows it to one subtree and `scope` names that subtree (`null` for the whole repository) |
-| `files` | Worst files ranked; `n` (default 20, 1–1000), `metric` (`score`, `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`), `path` prefix. Each record carries its ranked value in `score`, plus the weights used, the total and the excluded count |
+| `files` | Worst files ranked; `n` (default 20, 1–1000), `metric` (`score`, `loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `max_cx_per_fn`, `long_method`, `in_cycle`), `path` prefix. `min`/`max` (integers) keep only the rows whose `metric` value was measured and inside the range, so a null never reads as a zero, and need a `metric`; `in_cycle` keeps the rows in (or not in) a cycle. Each record carries its ranked value in `score`, plus the weights used, the total, the excluded count and the filters the answer applied |
 | `file` | One file by `path`: its `metrics/v1` record, score, rank position, cycle group, `measured` flags, and its `imports`/`importedBy` (sorted, capped at 50, with totals) plus its `scc` summary. An unknown path is refused with up to five closest paths, and the answer carries the slice's own spelling of the path — on a filesystem that ignores case, so does a differently-cased request |
 | `deps` | One file by `path` as the graph sees it: `imports`, `importedBy`, totals, the `scc` summary, and when the file is in a cycle the whole group — `id`, `members`, `edges` and the `cuts` that break it |
 | `cycles` | Cycle groups (`kind: "module"`) with their stable `id`, members, the `edges` inside each group, the `cuts` that break it (edge, resulting components, largest component) and per-member `externalImporters`; past 30 members a group answers `cuts: null` and a note |
 | `duplicates` | Clone pairs with both line ranges; `path` filters |
 | `all` | Every file row as `metrics.ndjson` writes it, no score, no ranking (~290 KB for 1.4k files, ~675 KB for 3.1k); `path` filters |
+| `group` | Roll the rows up per folder or language: `by` (`area`, `module`, `language`; a module is `src/modules/<name>` folded to `<name>`, the same fold the graph page draws), `metric` (`loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `files`; default `rloc`) sorts the groups, `n` (1–200) keeps the leaders, `path` narrows. Each group is `{key, files, loc, rloc, dup_lines, complexity, logic_complexity}`, summed over the rows that measured the field — a field nobody measured stays `null` — and `total` counts the groups |
+| `problems` | The pointed lists: `kind` (`unmeasured` — rows with at least one unmeasured field, each with its missing names, plus the count per field; `long_method` — rows with `long_method >= 1`; `duplicate_hotspot` — rows ranked by `dup_lines`, each with the number of clone pairs it appears in; `cycle_member` — rows with `in_cycle: true`, each with its group `id` and size), `n` (default 20, 1–200), `path` narrows. `total` is the true count before `n` truncates `files` |
 
-Arguments the chosen report does not read (`metric` on `summary`, `path` on `cycles`) are refused, not
-ignored.
+Arguments the chosen report does not read (`metric` on `summary`, `min` on `problems`, `path` on `cycles`)
+are refused, not ignored. There is no query language and no arbitrary SQL: every answer is bounded by `n`
+and by the rows of the slice.
 
 A server computes its slice once per session. After editing files, `file` keeps returning the old
 numbers: run `codetriage slice` for before/after, or restart the server.
@@ -271,7 +287,8 @@ codetriage --help
 codetriage --version
 ```
 
-`path` defaults to `.`, `--out` to `path`, `--config` to `<path>/codetriage.config.json` (optional).
+`path` defaults to `.`, `--out` to `./.codetriage` (created if missing, beside where the command was
+run), `--config` to `<path>/codetriage.config.json` (optional).
 `doctor` is read-only and always exits `0`. `setup` re-runs the installer: Python and lizard, then agent
 registration. `--adopt-assets` records the skill and command files already on disk, for an install made
 before the record existed, and writes no file.

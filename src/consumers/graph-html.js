@@ -21,6 +21,7 @@
 
 import { externalImporterCounts } from '../core/graph.js';
 import { rank } from '../core/rank.js';
+import { areaOf, moduleOf } from '../core/fold.js';
 import { MARK } from './brand.js';
 import pkg from '../../package.json' with { type: 'json' };
 
@@ -41,20 +42,9 @@ function fmtInt(value) {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 }
 
-function dirOf(path) {
-  const at = path.lastIndexOf('/');
-  return at < 0 ? '.' : path.slice(0, at);
-}
-
-// A level folds a file onto its folder: the first two segments are an area, the
-// first three a module. `src/modules/<name>` is exactly its first three segments
-// whenever that folder exists, and `src/modules` itself when it has no <name>, so
-// one rule covers both. A fold costs two index arrays on the page, never a second
-// copy of the edge list: the page aggregates the one list itself.
-function headSegments(dir, count) {
-  if (dir === '.') return '.';
-  return dir.split('/').slice(0, count).join('/');
-}
+// A level folds a file onto its folder: the first two segments are an area, the first
+// three a module. The fold itself lives in core/fold.js, which report=group reads too,
+// so the page and the report cannot disagree about which folder a file belongs to.
 
 // The one payload the page renders from: files in path order (a node is an index
 // into that list), edges and groups as index pairs. A pair that names a path the
@@ -67,8 +57,8 @@ function payload(slice) {
   const rows = [...(slice.files ?? [])].sort((a, b) => comparePaths(a.path, b.path));
   const index = new Map(rows.map((file, at) => [file.path, at]));
 
-  const areas = [...new Set(rows.map((file) => headSegments(dirOf(file.path), 2)))].sort(comparePaths);
-  const modules = [...new Set(rows.map((file) => headSegments(dirOf(file.path), 3)))].sort(comparePaths);
+  const areas = [...new Set(rows.map((file) => areaOf(file.path)))].sort(comparePaths);
+  const modules = [...new Set(rows.map((file) => moduleOf(file.path)))].sort(comparePaths);
   const areaAt = new Map(areas.map((key, at) => [key, at]));
   const moduleAt = new Map(modules.map((key, at) => [key, at]));
 
@@ -120,8 +110,8 @@ function payload(slice) {
     })(),
   }));
 
-  const fileArea = rows.map((file) => areaAt.get(headSegments(dirOf(file.path), 2)));
-  const fileModule = rows.map((file) => moduleAt.get(headSegments(dirOf(file.path), 3)));
+  const fileArea = rows.map((file) => areaAt.get(areaOf(file.path)));
+  const fileModule = rows.map((file) => moduleAt.get(moduleOf(file.path)));
 
   return { fields: FIELDS, files, edges, groups, areas, modules, fileArea, fileModule };
 }
