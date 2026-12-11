@@ -114,7 +114,7 @@ manage: setup records the sha256 of each file as it writes it, in `installed-fil
 cache directory, and a file that still holds that hash is replaced with the new version and reported as
 updated — so a new skill or command reaches you on the next `setup`. A file you edited, or one that was
 installed before that record existed, is left alone and reported, and nothing is ever removed. If you
-installed before that record existed (0.2.0 and older) and never edited these files, run
+installed before that record existed and never edited these files, run
 `codetriage setup --adopt-assets` once: it records the files already on disk without writing them. After
 that, updates are automatic.
 
