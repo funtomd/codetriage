@@ -122,6 +122,22 @@ function componentSizes(nodes, edges) {
   return stronglyConnected(nodes, adjacency).map((component) => component.length);
 }
 
+// How many files outside the group import each member: a barrel pulled by forty
+// modules is not the same node as a private helper. The MCP report and the graph
+// page both count the pull through this function, so they cannot disagree.
+export function externalImporterCounts(members, edges) {
+  const memberSet = new Set(members);
+  const counts = {};
+  for (const member of members) counts[member] = 0;
+  for (const edge of Array.isArray(edges) ? edges : []) {
+    if (!Array.isArray(edge) || edge.length < 2) continue;
+    const [from, to] = edge;
+    if (memberSet.has(from) || !memberSet.has(to)) continue;
+    counts[to] += 1;
+  }
+  return counts;
+}
+
 // A cut is an edge whose removal stops the group being one cycle group. Candidates are
 // the group's own edges, one at a time; a removal survives as a cut when the residual
 // subgraph is no longer one group covering every member. Each surviving candidate
