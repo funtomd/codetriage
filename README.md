@@ -171,6 +171,7 @@ The skill maps plain requests to tool calls, so no special syntax is needed:
 | "The files between 300 and 900 duplicated lines" | `files` with `metric: "dup_lines"`, `min: 300`, `max: 900` |
 | "Which area is the worst?" | `group` with `by: "area"` |
 | "Which files did nobody measure?" | `problems` with `kind: "unmeasured"` |
+| "Which files does nothing import?" | `problems` with `kind: "orphan"` |
 | "Is `src/services/srs.service.ts` worth splitting?" | `file` with that `path` |
 | "Did my change make `src/api/users.ts` more complex?" | `file`, or `slice` plus a diff of `metrics.ndjson` |
 | "Give me every record, I will rank them myself" | `all` |
@@ -201,7 +202,7 @@ One tool, one required argument `report`, and one optional argument for all of t
 | `duplicates` | Clone pairs with both line ranges; `path` filters |
 | `all` | Every file row as `metrics.ndjson` writes it, no score, no ranking (~290 KB for 1.4k files, ~675 KB for 3.1k); `path` filters |
 | `group` | Roll the rows up per folder or language: `by` (`area`, `module`, `language`; an area is the first two path segments, a module the first three — `src/modules/<name>` by its full path, never a bare `<name>`, so `src/modules/foo` and `lib/modules/foo` stay apart — the same fold the graph page draws), `metric` (`loc`, `rloc`, `dup_lines`, `complexity`, `logic_complexity`, `files`; default `rloc`) sorts the groups, `n` (1–200) keeps the leaders, `path` narrows. Each group is `{key, files, loc, rloc, dup_lines, complexity, logic_complexity}`, summed over the rows that measured the field — a field nobody measured stays `null` — and `total` counts the groups |
-| `problems` | The pointed lists: `kind` (`unmeasured` — rows with at least one unmeasured field, each with its missing names, plus the count per field; `long_method` — rows with `long_method >= 1`; `duplicate_hotspot` — rows ranked by `dup_lines`, each with the number of clone pairs it appears in; `cycle_member` — rows with `in_cycle: true`, each with its group `id` and size), `n` (default 20, 1–200), `path` narrows. `total` is the true count before `n` truncates `files` |
+| `problems` | The pointed lists: `kind` (`unmeasured` — rows with at least one unmeasured field, each with its missing names, plus the count per field; `long_method` — rows with `long_method >= 1`; `duplicate_hotspot` — rows ranked by `dup_lines`, each with the number of clone pairs it appears in; `cycle_member` — rows with `in_cycle: true`, each with its group `id` and size; `orphan` — the files nobody imports, each with `importedBy: 0` and `testOnly: false`, plus a second list `testOnly` of the files whose importers all sit in tests), `n` (default 20, 1–200), `path` narrows. `total` is the true count before `n` truncates `files` |
 
 Arguments the chosen report does not read (`metric` on `summary`, `min` on `problems`, `path` on `cycles`)
 are refused, not ignored. There is no query language and no arbitrary SQL: every answer is bounded by `n`
@@ -261,7 +262,7 @@ Four languages: TypeScript (`.ts` `.tsx` `.mts` `.cts`), JavaScript (`.js` `.jsx
 | `own/cycles` | `in_cycle` | all four, from the import graph |
 | `own/python-imports` | the Python import graph | Python |
 | `dependency-cruiser` | the import graph | TypeScript, JavaScript, Vue |
-| `jscpd` | `dup_lines`, clone pairs | all four |
+| `jscpd` | `dup_lines`, clone pairs | all four, with the clone thresholds from the config (`minTokens`, `minLines`) |
 
 `dependency-cruiser`, `jscpd`, `typescript` and `@vue/compiler-sfc` are dependencies of this package, so
 one install brings them. Python 3 with `lizard` is optional and provides the four complexity fields:
@@ -310,7 +311,7 @@ An optional `codetriage.config.json` at the target root:
 ```json
 {
   "ignore": ["generated/**"],
-  "analyzers": { "jscpd": { "enabled": false }, "own/mine": { "module": "./tools/mine.js" } },
+  "analyzers": { "jscpd": { "minTokens": 30, "minLines": 4 }, "own/mine": { "module": "./tools/mine.js" } },
   "ranking": { "weights": { "rloc": 40, "dup_lines": 30, "in_cycle": 30 } },
   "owner": { "in_cycle": "own/cycles" }
 }
@@ -320,6 +321,13 @@ Every key is optional. An unknown key, an unknown analyzer id or field, or a mod
 imported is `E_CONFIG` (exit 2). `owner` resolves a deliberate overlap between two analyzers; without it,
 two analyzers claiming one field for one language is `E_REGISTRY_CONFLICT` (exit 2). `include` is
 validated but does not filter yet; use `ignore`.
+
+`analyzers.jscpd.minTokens` and `analyzers.jscpd.minLines` set jscpd's own clone thresholds, passed to it
+as `--min-tokens` / `--min-lines`: a clone shorter than either is never reported, so it is absent from the
+slice rather than counted as zero duplicated lines. Both must be positive integers — a zero, a fraction or
+a string is `E_CONFIG` — and an absent key passes no flag, leaving jscpd's default (50 tokens, 5 lines) in
+place. They are the first analyzer options: any entry may carry a positive-integer option, which its
+analyzer reads from `context.options.analyzers[<id>]`; an unknown key is still `E_CONFIG`.
 
 ## Limits
 

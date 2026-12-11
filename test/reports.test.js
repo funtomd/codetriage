@@ -1,6 +1,6 @@
 // The typed reports that replace the SQL surface: the files filters (a range over a
 // measured metric, never over a null), the group roll-up (the same folder fold the graph
-// page draws), and the four pointed problem lists with their true totals. Every argument
+// page draws), and the five pointed problem lists with their true totals. Every argument
 // is validated where it is read, so an agent learns the surface instead of guessing.
 
 import test from 'node:test';
@@ -217,4 +217,119 @@ test('every problem list narrows to a prefix and echoes it', () => {
   assert.equal(payload.path, 'src/c.py');
   assert.equal(payload.total, 1);
   assert.deepEqual(payload.files.map((file) => file.path), ['src/c.py']);
+});
+
+// The orphan list is the files nobody imports, read from the slice's own edges. Zero
+// importers is a candidate for dead code, never proof, so the answer carries the count
+// and not a verdict.
+test('orphan names the files nobody imports', () => {
+  const payload = payloadOf({ report: 'problems', kind: 'orphan' });
+  assert.deepEqual(payload.files, [{ path: 'src/c.py', importedBy: 0, testOnly: false }], 'src/a.ts and src/b.ts import each other');
+  assert.equal(payload.total, 1, 'the total counts the zero-importer rows');
+  assert.deepEqual(payload.testOnly, { total: 0, files: [] }, 'nothing is imported from tests alone in the sample');
+});
+
+test('a tests-only importer is not an orphan, and neither is a src importer', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/dead.ts', 'src/only.ts', 'src/used.ts'),
+    edges: [
+      ['test/x.spec.ts', 'src/only.ts'],
+      ['src/consumer.ts', 'src/used.ts'],
+    ],
+    cycles: [],
+    clones: [],
+  };
+
+  const payload = payloadOf({ report: 'problems', kind: 'orphan' }, slice);
+  assert.deepEqual(payload.files.map((file) => [file.path, file.importedBy, file.testOnly]), [['src/dead.ts', 0, false]]);
+  assert.equal(payload.total, 1, 'a file the tests import is not an orphan');
+  assert.deepEqual(payload.testOnly.files.map((file) => [file.path, file.importedBy, file.testOnly]), [['src/only.ts', 1, true]], 'the tests-only list names it instead');
+  assert.equal(payload.testOnly.total, 1);
+});
+
+test('the orphan total stays honest past n', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/d1.ts', 'src/d2.ts', 'src/d3.ts', 'src/d4.ts', 'src/d5.ts'),
+    edges: [],
+    cycles: [],
+    clones: [],
+  };
+  const payload = payloadOf({ report: 'problems', kind: 'orphan', n: 2 }, slice);
+  assert.equal(payload.total, 5, 'five files, two returned');
+  assert.deepEqual(payload.files.map((file) => file.path), ['src/d1.ts', 'src/d2.ts']);
+});
+
+// The dominant TypeScript conventions, not only the `test/` folder and the `.spec.` suffix:
+// a file imported from `tests/`, from a `*.test.*` suite or from `e2e/` is tests-only too.
+test('tests/, *.test.* and e2e/ importers are test paths', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/from-tests.ts', 'src/from-dot-test.ts', 'src/from-e2e.ts', 'src/prod.ts'),
+    edges: [
+      ['tests/x.ts', 'src/from-tests.ts'],
+      ['y.test.ts', 'src/from-dot-test.ts'],
+      ['e2e/z.ts', 'src/from-e2e.ts'],
+      ['src/main.ts', 'src/prod.ts'],
+    ],
+    cycles: [],
+    clones: [],
+  };
+
+  const payload = payloadOf({ report: 'problems', kind: 'orphan' }, slice);
+  assert.equal(payload.total, 0, 'a file the tests import is not a production orphan');
+  assert.equal(payload.testOnly.total, 3);
+  assert.deepEqual(payload.testOnly.files.map((file) => file.path), ['src/from-dot-test.ts', 'src/from-e2e.ts', 'src/from-tests.ts']);
+  assert.equal(payload.testOnly.files.every((file) => file.testOnly === true), true);
+  assert.equal(payload.files.concat(payload.testOnly.files).some((file) => file.path === 'src/prod.ts'), false, 'a src importer makes it neither');
+});
+
+// The orphan list asks who else imports the file, so a self-import is not an importer there.
+// graphOf, which `deps` answers with, still counts it: the two questions differ by design.
+test('a file that imports only itself is an orphan, and deps still counts the self-import', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/a.ts', 'src/b.ts', 'src/c.ts'),
+    edges: [
+      ['src/a.ts', 'src/a.ts'],
+      ['src/b.ts', 'src/c.ts'],
+    ],
+    cycles: [],
+    clones: [],
+  };
+
+  const payload = payloadOf({ report: 'problems', kind: 'orphan' }, slice);
+  assert.deepEqual(payload.files.map((file) => [file.path, file.importedBy]), [['src/a.ts', 0], ['src/b.ts', 0]], 'src/c.ts is imported by b.ts');
+  assert.equal(payload.total, 2);
+
+  const deps = payloadOf({ report: 'deps', path: 'src/a.ts' }, slice);
+  assert.equal(deps.importedByTotal, 1, 'deps keeps the self-import it has always shown');
+});
+
+// `path` narrows the orphan kind like every other report: the orphan under src/a/ is listed
+// when that subtree is asked for, and src/b/ is a different question with nothing to list.
+test('path narrows the orphan kind to one subtree', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/a/dead.ts', 'src/b/main.ts', 'src/b/used.ts'),
+    edges: [
+      ['src/b/main.ts', 'src/b/used.ts'],
+      ['src/b/used.ts', 'src/b/main.ts'],
+    ],
+    cycles: [],
+    clones: [],
+  };
+
+  const narrowed = payloadOf({ report: 'problems', kind: 'orphan', path: 'src/a' }, slice);
+  assert.equal(narrowed.path, 'src/a');
+  assert.equal(narrowed.total, 1);
+  assert.deepEqual(narrowed.files.map((file) => file.path), ['src/a/dead.ts']);
+
+  const whole = payloadOf({ report: 'problems', kind: 'orphan' }, slice);
+  assert.equal(whole.path, null);
+  assert.deepEqual(whole.files.map((file) => file.path), ['src/a/dead.ts'], 'src/b/ files import each other');
+
+  const other = payloadOf({ report: 'problems', kind: 'orphan', path: 'src/b' }, slice);
+  assert.equal(other.total, 0, 'src/b/ is considered and holds no orphan');
 });

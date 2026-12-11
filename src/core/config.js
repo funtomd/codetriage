@@ -6,6 +6,8 @@ import { FIELDS } from './analyzer.js';
 import { ConfigError } from '../errors.js';
 
 const KEYS = new Set(['include', 'ignore', 'analyzers', 'ranking', 'owner']);
+const ANALYZER_KEYS = new Set(['enabled', 'module', 'minTokens', 'minLines']);
+const THRESHOLD_KEYS = ['minTokens', 'minLines'];
 
 export function emptyConfig() {
   return { include: [], ignore: [], analyzers: {}, ranking: { weights: {} }, owner: {} };
@@ -28,7 +30,7 @@ function parseAnalyzers(value, source) {
       throw new ConfigError(`${source}: analyzers.${id} must be an object`);
     }
     for (const key of Object.keys(entry)) {
-      if (key !== 'enabled' && key !== 'module') {
+      if (!ANALYZER_KEYS.has(key)) {
         throw new ConfigError(`${source}: analyzers.${id} names an unknown key: ${key}`);
       }
     }
@@ -41,6 +43,16 @@ function parseAnalyzers(value, source) {
     out[id] = {};
     if (entry.enabled !== undefined) out[id].enabled = entry.enabled;
     if (entry.module !== undefined) out[id].module = entry.module;
+    // The analyzer's own numeric options: a clone threshold today, a positive integer
+    // always, so a typo falls to an unknown key and a value of zero or a fraction is
+    // refused rather than silently changing what the analyzer reports.
+    for (const key of THRESHOLD_KEYS) {
+      if (entry[key] === undefined) continue;
+      if (!Number.isInteger(entry[key]) || entry[key] < 1) {
+        throw new ConfigError(`${source}: analyzers.${id}.${key} must be a positive integer`);
+      }
+      out[id][key] = entry[key];
+    }
   }
   return out;
 }

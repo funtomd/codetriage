@@ -113,6 +113,34 @@ test('a configuration module adds an analyzer whose facts appear (5.2)', async (
   assert.equal(record.complexity, 7);
 });
 
+// The thresholds travel from the configuration into the analyzer's context; the stand-in
+// `jscpd` id keeps the registry from refusing a configuration key that names an analyzer
+// this test does not run.
+test('the jscpd thresholds reach the analyzers through the context', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  writeFileSync(
+    path.join(dir, 'reader.mjs'),
+    `export default {
+  id: 'own/reader',
+  provides: ['complexity'],
+  supports: () => true,
+  async run(context) {
+    const values = {};
+    const own = context.options.analyzers.jscpd ?? {};
+    const seen = (own.minTokens ?? 0) * 100 + (own.minLines ?? 0);
+    for (const file of context.files) values[file] = { complexity: seen };
+    return { status: 'ok', reason: null, values };
+  },
+};
+`,
+  );
+  const stand = { id: 'jscpd', provides: [], supports: () => false, async run() { return { status: 'ok', reason: null, values: {} }; } };
+  const configPath = path.join(dir, 'config.json');
+  writeFileSync(configPath, JSON.stringify({ analyzers: { jscpd: { minTokens: 20, minLines: 3 }, 'own/reader': { module: './reader.mjs' } } }));
+  const result = await slice(dir, { config: configPath, analyzers: [lines, stand] });
+  assert.equal(result.files.find((file) => file.path === 'src/a.ts').complexity, 2003, 'the reader saw minTokens 20 and minLines 3');
+});
+
 test('a Python cycle reaches the cycle list (7.2)', async () => {
   const pyRoot = fileURLToPath(new URL('./fixtures/py-pkg', import.meta.url));
   const result = await slice(pyRoot, {});

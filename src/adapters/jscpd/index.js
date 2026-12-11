@@ -4,7 +4,8 @@
 // lines count once. The source text the report carries is dropped; paths arrive
 // with the host separator and are normalised, and the report is normalised to a
 // count so its own worker-order never reaches an artifact. The analyzer is one of
-// our own dependencies, so its binary is looked for in our package first.
+// our own dependencies, so its binary is looked for in our package first. Its two clone
+// thresholds are the configuration's own entry, passed as flags when present.
 
 import { fileURLToPath } from 'node:url';
 
@@ -63,8 +64,15 @@ export async function run(context) {
 
   const tmp = runtime.mkdtemp('codetriage-jscpd-');
   const reportPath = runtime.join(tmp, 'jscpd-report.json');
+  // The clone thresholds are the configuration's own entry; when one is absent its flag
+  // is not passed at all, so the analyzer's default stands and the run is unchanged.
+  const own = context.options?.analyzers?.jscpd ?? {};
+  const args = ['--reporters', 'json', '--output', tmp, '--silent'];
+  if (Number.isInteger(own.minTokens)) args.push('--min-tokens', String(own.minTokens));
+  if (Number.isInteger(own.minLines)) args.push('--min-lines', String(own.minLines));
+  args.push(root);
   try {
-    const result = runtime.execFile(binary, ['--reporters', 'json', '--output', tmp, '--silent', root], { cwd: root });
+    const result = runtime.execFile(binary, args, { cwd: root });
     if (result.status !== 0) {
       if (/ENOENT|not found|not recognized|cannot find/i.test(result.stderr || '')) {
         return { status: 'unavailable', reason: 'binary-missing', values: {}, warnings: [`${id}: the analyzer binary is not installed`] };

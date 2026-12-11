@@ -16,16 +16,19 @@ const files = ['one.js', 'two.js'];
 function fakeRuntime({ binary = true, exec = { status: 0, stdout: '', stderr: '' }, report = '{"duplicates":[]}', throwOnRead = false, existing = null } = {}) {
   const norm = (p) => String(p).replace(/\\/g, '/');
   const calls = [];
+  const args = [];
   return {
     sep: '\\',
     calls,
+    args,
     join: path.join,
     dirname: (p) => path.dirname(p),
     resolve: (p) => path.resolve(p),
     exists: (p) => (existing ? existing.some((entry) => norm(entry) === norm(p)) : binary),
     mkdtemp: () => 'TMP',
-    execFile: (file) => {
+    execFile: (file, rest) => {
       calls.push(file);
+      args.push(rest);
       return exec;
     },
     readText: () => {
@@ -36,8 +39,8 @@ function fakeRuntime({ binary = true, exec = { status: 0, stdout: '', stderr: ''
   };
 }
 
-function context(runtime) {
-  return { root, files, languages: new Map(), options: {}, inputs: {}, runtime };
+function context(runtime, options = {}) {
+  return { root, files, languages: new Map(), options, inputs: {}, runtime };
 }
 
 test('it carries the Analyzer shape and owns dup_lines', () => {
@@ -99,4 +102,16 @@ test('a missing binary is unavailable with reason binary-missing', async () => {
   const result = await analyzer.run(context(fakeRuntime({ binary: false, exec: { status: 1, stdout: '', stderr: 'spawnSync jscpd ENOENT' } })));
   assert.equal(result.status, 'unavailable');
   assert.equal(result.reason, 'binary-missing');
+});
+
+// The thresholds are the configuration's: absent means neither flag, so the run is exactly
+// the one the analyzer has always made; present means both, in a fixed order.
+test('the clone thresholds become jscpd flags, and an absent one passes no flag', async () => {
+  const bare = fakeRuntime({ report: '{"duplicates":[]}' });
+  await analyzer.run(context(bare));
+  assert.deepEqual(bare.args[0], ['--reporters', 'json', '--output', 'TMP', '--silent', root]);
+
+  const configured = fakeRuntime({ report: '{"duplicates":[]}' });
+  await analyzer.run(context(configured, { analyzers: { jscpd: { minTokens: 20, minLines: 3 } } }));
+  assert.deepEqual(configured.args[0], ['--reporters', 'json', '--output', 'TMP', '--silent', '--min-tokens', '20', '--min-lines', '3', root]);
 });
