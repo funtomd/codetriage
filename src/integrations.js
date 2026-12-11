@@ -344,6 +344,10 @@ const sha256 = (text) => createHash('sha256').update(text, 'utf8').digest('hex')
 
 const manifestRow = (text) => ({ sha256: sha256(text), version: PACKAGE_VERSION });
 
+// A row written by `--adopt-assets`: the bytes were found on disk, not written by this run, so the
+// version that recorded them says so. Same three keys, no schema change.
+const adoptedRow = (text) => ({ sha256: sha256(text), version: `${PACKAGE_VERSION} (adopted)` });
+
 const managedKey = (runtime, file) => (typeof runtime.resolve === 'function' ? runtime.resolve(file) : file);
 
 function manifestFile(runtime) {
@@ -411,7 +415,7 @@ export function installAsset(runtime, target, text, recorded) {
         action: 'skipped',
         detail: recorded
           ? `${target.path} differs; it was edited after it was installed, so it was not replaced`
-          : `${target.path} differs, and no earlier version recorded writing it`,
+          : `${target.path} differs, and no earlier version recorded writing it; if you installed an earlier version and never edited these files, run \`codetriage setup --adopt-assets\` once and later updates become automatic`,
       };
     }
     try {
@@ -430,10 +434,27 @@ export function installAsset(runtime, target, text, recorded) {
   return { ...target, action: 'installed', detail: target.path, row: manifestRow(text) };
 }
 
+// The one-time repair for a file written by a version that kept no record: its current bytes become
+// its record, so the next version may update it like any other file of ours. No file is written. A
+// file that already has a row is left exactly as it is; a missing file returns null, so the normal
+// install creates it and records it.
+export function adoptAsset(runtime, target, recorded) {
+  if (recorded) return { ...target, action: 'already', detail: target.path };
+  if (!runtime.exists(target.path)) return null;
+  let current;
+  try {
+    current = String(runtime.readText(target.path) ?? '');
+  } catch {
+    return null;
+  }
+  return { ...target, action: 'adopted', detail: target.path, row: adoptedRow(current) };
+}
+
 function assetRow(agent, asset) {
   const say = {
     installed: () => `${asset.label} installed: ${asset.detail}`,
     updated: () => `${asset.label} updated: ${asset.detail}`,
+    adopted: () => `${asset.label} adopted: ${asset.detail} (recorded at its current bytes, nothing written)`,
     already: () => `${asset.label} already installed; nothing written (${asset.detail})`,
     skipped: () => `${asset.label} left alone: ${asset.detail}`,
     failed: () => `${asset.label} could not be installed: ${asset.detail}`,
@@ -446,7 +467,7 @@ function assetRow(agent, asset) {
 // 0. `dryRun` prints the plan without writing, which is what CI and the skip switch get.
 // `agents` is either a list of ids (`--agents`, which skips the question) or absent, in which
 // case an interactive run asks and every other run keeps the old behaviour of taking them all.
-export async function installIntegrations({ runtime, env = {}, stdout, stderr = process.stderr, home, dryRun = false, isTTY = false, agents: chosen, select, stdin } = {}) {
+export async function installIntegrations({ runtime, env = {}, stdout, stderr = process.stderr, home, dryRun = false, adoptAssets = false, isTTY = false, agents: chosen, select, stdin } = {}) {
   const write = (line) => stdout.write(`codetriage: ${line}\n`);
   const note = (line) => stderr.write(`codetriage: ${line}\n`);
   const skipped = integrationsSkipped(env);
@@ -516,7 +537,8 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   for (const result of results) {
     for (const target of assetTargets(runtime, result.agent, resolvedHome, env)) {
       const key = managedKey(runtime, target.path);
-      const { row: entry, ...asset } = installAsset(runtime, target, text[target.kind], files[key]);
+      const { row: entry, ...asset } = (adoptAssets ? adoptAsset(runtime, target, files[key]) : null)
+        ?? installAsset(runtime, target, text[target.kind], files[key]);
       if (entry) {
         files[key] = entry;
         // Saved with the write it describes, never once at the end: a run that dies before its next

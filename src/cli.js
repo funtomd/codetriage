@@ -17,7 +17,7 @@ Usage:
   codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]
   codetriage mcp   [path] [--config <file>]
   codetriage doctor            # which analyzers are present and how to install the rest
-  codetriage setup [--agents <id1,id2>]   # register the MCP server in the agents you pick
+  codetriage setup [--agents <id1,id2>] [--adopt-assets]   # register the MCP server in the agents you pick
   codetriage --help
   codetriage --version
 
@@ -61,17 +61,20 @@ export function parseArgs(argv) {
   }
   if (command === 'doctor' || command === 'setup') {
     let agents = null;
+    let adoptAssets = false;
     for (let i = 0; i < rest.length; i += 1) {
       if (command === 'setup' && rest[i] === '--agents') {
         agents = parseAgentIds(takeValue(rest, i + 1, '--agents'));
         i += 1;
+      } else if (command === 'setup' && rest[i] === '--adopt-assets') {
+        adoptAssets = true;
       } else if (!rest[i].startsWith('-')) {
         throw new UsageError(`the ${command} command takes no arguments`);
       } else {
         throw new UsageError(`unknown flag: ${rest[i]}`);
       }
     }
-    return { command, path: '.', agents };
+    return { command, path: '.', agents, adoptAssets };
   }
 
   let target = null;
@@ -166,6 +169,7 @@ export async function run(argv, deps = {}) {
       config: parsed.config,
       allowDegraded: parsed.allowDegraded,
       agents: parsed.agents,
+      adoptAssets: parsed.adoptAssets,
       stdout,
       stderr,
     });

@@ -265,3 +265,44 @@ test('each row is saved with its own file, so a later save failure keeps the row
   assert.equal(manifestOf(runtime).files[key(COMMAND)], undefined, 'the rows after the first save are the ones lost');
   assert.match(stderr.text, /could not record the installed files/);
 });
+
+// `--adopt-assets` is the repair for the case above: a file an older version wrote, with no row.
+// Adoption records the bytes found on disk instead of writing anything, so the next plain run can
+// treat the file as ours.
+
+test('--adopt-assets records an unrecorded file without writing it, and the next plain run updates it', async () => {
+  const runtime = makeMemoryRuntime({ files: new Map([[SKILL, 'an old skill\n']]) });
+
+  const adopted = await installAll(runtime, { adoptAssets: true });
+  const skill = asset(adopted.result, 'opencode', 'skill');
+  assert.equal(skill.action, 'adopted');
+  assert.equal(runtime.files.get(SKILL), 'an old skill\n', 'not a byte of the adopted file was written');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], { sha256: sha('an old skill\n'), version: `${VERSION} (adopted)` });
+  assert.equal(asset(adopted.result, 'claude', 'skill').action, 'installed', 'the files with no history are installed as usual');
+
+  const next = await installAll(runtime);
+  assert.equal(asset(next.result, 'opencode', 'skill').action, 'updated');
+  assert.equal(runtime.files.get(SKILL), SKILL_TEXT, 'the adopted file updates on the next plain setup');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT));
+});
+
+test('--adopt-assets leaves a file that already has a record exactly as it was', async () => {
+  const v1 = 'the skill as version one shipped it\n';
+  const recorded = rowFor(v1, '0.1.6');
+  const runtime = makeMemoryRuntime({ files: new Map([[SKILL, v1], [MANIFEST, manifestWith({ [key(SKILL)]: recorded })]]) });
+
+  const { result } = await installAll(runtime, { adoptAssets: true });
+  assert.equal(asset(result, 'opencode', 'skill').action, 'already');
+  assert.equal(runtime.files.get(SKILL), v1, 'the recorded file is not touched');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], recorded, 'and its row is unchanged');
+});
+
+test('a plain run names the exact adopt command once per unrecorded file', async () => {
+  const runtime = makeMemoryRuntime({ files: new Map([[SKILL, 'an old skill\n']]) });
+
+  const { stdout } = await installAll(runtime);
+  assert.match(stdout.text, /no earlier version recorded writing it/, 'the reason is still the missing record');
+  assert.match(stdout.text, /run `codetriage setup --adopt-assets` once/);
+  assert.match(stdout.text, /if you installed an earlier version and never edited these files/);
+  assert.equal(stdout.text.split('--adopt-assets').length - 1, 1, 'the hint appears once for one unrecorded file');
+});

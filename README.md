@@ -113,7 +113,10 @@ tool and forbids inventing numbers) and, for opencode, the `/codetriage` command
 manage: setup records the sha256 of each file as it writes it, in `installed-files.json` in the user
 cache directory, and a file that still holds that hash is replaced with the new version and reported as
 updated — so a new skill or command reaches you on the next `setup`. A file you edited, or one that was
-installed before that record existed, is left alone and reported, and nothing is ever removed.
+installed before that record existed, is left alone and reported, and nothing is ever removed. If you
+installed an earlier version (0.1.x or 0.2.0) and never edited these files, run
+`codetriage setup --adopt-assets` once: it records the files already on disk without writing them. After
+that, updates are automatic.
 
 The handshake answers immediately; the analysis runs once, on the first `tools/call`, over the
 directory the agent runs in. The server speaks MCP `2025-06-18` (`2026-07-28` if the client asks).
@@ -260,14 +263,15 @@ exit `0`.
 codetriage slice [path] [--out <dir>] [--config <file>] [--allow-degraded]
 codetriage mcp   [path] [--config <file>]
 codetriage doctor
-codetriage setup [--agents <id1,id2>]
+codetriage setup [--agents <id1,id2>] [--adopt-assets]
 codetriage --help
 codetriage --version
 ```
 
 `path` defaults to `.`, `--out` to `path`, `--config` to `<path>/codetriage.config.json` (optional).
 `doctor` is read-only and always exits `0`. `setup` re-runs the installer: Python and lizard, then agent
-registration.
+registration. `--adopt-assets` records the skill and command files already on disk, for an install made
+before the record existed, and writes no file.
 
 ## Configuration
 
