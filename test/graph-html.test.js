@@ -63,6 +63,12 @@ test('the page names the library version it was written by', () => {
   assert.ok(html.includes(`<span class="ver">${pkg.version}</span>`), 'the header carries the version');
 });
 
+test('the header carries the project mark', () => {
+  const html = render(sampleSlice);
+  assert.equal((html.match(/class="mark"/g) ?? []).length, 1, 'one mark in the header');
+  assert.match(html, /<header>\s*<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"/, 'it opens the header, decorative');
+});
+
 test('the six views are offered and cycles is still the default', () => {
   const html = render(sampleSlice);
   for (const level of ['areas', 'modules', 'modfiles', 'tangle', 'files', 'cycles']) {

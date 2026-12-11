@@ -7,6 +7,7 @@
 import pkg from '../../package.json' with { type: 'json' };
 
 import { rank } from '../core/rank.js';
+import { MARK } from './brand.js';
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -65,8 +66,9 @@ export function render(slice) {
 :root{--bg:#0f1216;--card:#171c22;--line:#252c35;--fg:#e6e9ee;--mut:#9aa4b2;--red:#e5534b}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif}
-header{padding:11px 18px;border-bottom:1px solid var(--line);background:var(--card);display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+header{padding:11px 18px;border-bottom:1px solid var(--line);background:var(--card);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
 h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
+svg.mark{width:28px;height:28px;flex:0 0 auto}
 .ver{font-size:12px;font-weight:400;color:var(--mut);margin-left:6px}
 .sub{color:var(--mut);font-size:13px}
 main{padding:22px 26px 60px;max-width:1400px}
@@ -86,6 +88,7 @@ li{margin:3px 0;font-size:13px}
 </head>
 <body>
 <header>
+  ${MARK}
   <h1>codetriage<span class="ver">${esc(pkg.version)}</span></h1>
   <div class="sub">the ranked tables; the picture is graph.html</div>
 </header>

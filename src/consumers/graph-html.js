@@ -17,6 +17,7 @@
 
 import { externalImporterCounts } from '../core/graph.js';
 import { rank } from '../core/rank.js';
+import { MARK } from './brand.js';
 import pkg from '../../package.json' with { type: 'json' };
 
 // A row is an array, not an object: 3 090 files of named keys cost megabytes in a
@@ -140,6 +141,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
 header{padding:11px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--card)}
 h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
+svg.mark{width:28px;height:28px;flex:0 0 auto}
 .ver{font-size:12px;font-weight:400;color:var(--mut);margin-left:6px}
 .sub{color:var(--mut);font-size:13px}
 .tools{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -215,6 +217,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 <body>
 <div id="app">
   <header>
+    ${MARK}
     <h1>codetriage<span class="ver">${esc(pkg.version)}</span></h1>
     <div class="sub" id="caption"></div>
     <div class="tools">

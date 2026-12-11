@@ -32,7 +32,14 @@ test('the tables page carries no graph markup', () => {
   assert.ok(!html.includes('data-level='), 'no level switches');
   assert.ok(!html.includes('<script'), 'no script at all');
   assert.ok(!html.includes('id="data"'), 'no embedded graph payload');
-  assert.ok(!/<svg/i.test(html), 'no svg stage');
+  assert.ok(!html.includes('id="svg"'), 'no svg stage');
+});
+
+test('the header carries the project mark, once, and the mark is decorative', () => {
+  const html = render(sampleSlice);
+  assert.equal((html.match(/class="mark"/g) ?? []).length, 1, 'one mark in the header');
+  assert.match(html, /<header>\s*<svg class="mark" viewBox="0 0 100 100" aria-hidden="true"/, 'it opens the header, unnamed because the title names the project');
+  assert.ok(html.includes('fill="#D79702"'), 'the brand amber on the top bar');
 });
 
 test('the four blocks are present with the expected content', () => {
