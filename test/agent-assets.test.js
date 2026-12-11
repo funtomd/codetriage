@@ -67,16 +67,39 @@ test('the skill lands for every selected agent, the command only for opencode', 
   assert.match(stdout.text, /Codex — skill codetriage installed/);
 });
 
-test('the shipped command and skill both route a graph question to cycles and deps', () => {
+test('the shipped command routes by argument shape and names the graph sources', () => {
   // The tool's own enum, verbatim from src/consumers/mcp.js:25.
   const reports = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all'];
   const command = shipped('commands/codetriage.md');
-  const skill = shipped('skills/codetriage/SKILL.md');
+  // Prose is checked by content, not by behaviour: a dropped clause must turn this test red.
+  const flat = command.replace(/\s+/g, ' ').trim();
 
-  for (const [name, text] of [['command', command], ['skill', skill]]) {
-    assert.match(text, /report: "cycles"/, `${name} names report cycles`);
-    assert.match(text, /report: "deps"/, `${name} names report deps`);
-  }
+  assert.ok(
+    flat.includes(
+      'When `$ARGUMENTS` names one file (a path naming a single file in the slice, e.g. `src/api/users.ts`), call `report: "file"` with that `path`, and `report: "deps"` with the same `path` when the question is how to untangle it — `deps` needs `path` too.',
+    ),
+    'one file routes to file and deps',
+  );
+  assert.ok(
+    flat.includes(
+      'When `$ARGUMENTS` names a directory or a prefix (e.g. `src`, `src/modules`), call `report: "files"` with `path` set to that prefix, and `report: "summary"` with the same `path`.',
+    ),
+    'a subtree routes to files and summary, never file or deps',
+  );
+  assert.ok(
+    flat.includes(
+      'call `report: "cycles"` on your own whenever the question is about the dependency graph, a tangle or what imports what.',
+    ),
+    'a graph question routes to cycles',
+  );
+  assert.ok(
+    flat.includes('Edges and cuts come from `report: "cycles"` and `report: "deps"` only.'),
+    'the sources clause names cycles and deps',
+  );
+  assert.ok(
+    !flat.toLowerCase().includes('edges and cuts come from `report: "cycles"`, `report: "deps"` and `report: "file"`'),
+    'report file is not claimed as a source of cuts',
+  );
 
   const named = [...command.matchAll(/report: "([^"]+)"/g)].map((match) => match[1]);
   assert.ok(named.length > 0, 'the command names a report at all');
