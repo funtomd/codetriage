@@ -7,7 +7,7 @@
 
 # codetriage
 
-[![npm version](https://img.shields.io/npm/v/@funtomd/codetriage)](https://www.npmjs.com/package/@funtomd/codetriage)
+[![npm version](https://badgen.net/npm/v/@funtomd/codetriage)](https://www.npmjs.com/package/@funtomd/codetriage)
 [![tests](https://github.com/funtomd/codetriage/actions/workflows/test.yml/badge.svg)](https://github.com/funtomd/codetriage/actions/workflows/test.yml)
 [![license](https://badgen.net/npm/license/@funtomd/codetriage)](LICENSE)
 
