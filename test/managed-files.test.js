@@ -18,6 +18,7 @@ const CACHE = 'C:/cache/codetriage';
 const MANIFEST = `${CACHE}/installed-files.json`;
 const SKILL = `${HOME}/.config/opencode/skills/codetriage/SKILL.md`;
 const COMMAND = `${HOME}/.config/opencode/commands/codetriage.md`;
+const REFRESH = `${HOME}/.config/opencode/commands/codetriage-refresh.md`;
 const CLAUDE_SKILL = `${HOME}/.claude/skills/codetriage/SKILL.md`;
 const CODEX_SKILL = `${HOME}/.codex/skills/codetriage/SKILL.md`;
 
@@ -66,9 +67,17 @@ test('the install records every file it creates under the user cache, keyed by a
   await installAll(runtime);
 
   const { files } = manifestOf(runtime);
-  assert.deepEqual(Object.keys(files).sort(), [COMMAND, CLAUDE_SKILL, CODEX_SKILL, SKILL].map(key).sort());
-  for (const file of [SKILL, COMMAND, CLAUDE_SKILL, CODEX_SKILL]) {
-    assert.deepEqual(files[key(file)], { sha256: sha(shipped(file === COMMAND ? 'commands/codetriage.md' : 'skills/codetriage/SKILL.md')), version: VERSION });
+  // Which packaged text each path is written from.
+  const sources = {
+    [SKILL]: 'skills/codetriage/SKILL.md',
+    [COMMAND]: 'commands/codetriage.md',
+    [REFRESH]: 'commands/codetriage-refresh.md',
+    [CLAUDE_SKILL]: 'skills/codetriage/SKILL.md',
+    [CODEX_SKILL]: 'skills/codetriage/SKILL.md',
+  };
+  assert.deepEqual(Object.keys(files).sort(), Object.keys(sources).map(key).sort());
+  for (const [file, source] of Object.entries(sources)) {
+    assert.deepEqual(files[key(file)], { sha256: sha(shipped(source)), version: VERSION });
   }
 });
 
@@ -79,7 +88,7 @@ test('an untouched file is reported and left alone, an edited one is kept', asyn
 
   const again = await installAll(runtime);
   assert.equal(runtime.writes, after, 'a run over untouched files writes no byte, manifest included');
-  assert.deepEqual(again.result.assets.map((entry) => entry.action), ['already', 'already', 'already', 'already']);
+  assert.deepEqual(again.result.assets.map((entry) => entry.action), ['already', 'already', 'already', 'already', 'already']);
 
   // A person edits the skill: its bytes no longer match the record, so the file is theirs.
   runtime.files.set(SKILL, 'my own skill\n');
@@ -137,7 +146,7 @@ test('a manifest that cannot be read does not fail the run', async () => {
   };
 
   const { result } = await installAll(runtime);
-  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 4, 'every file is created anyway');
+  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 5, 'every file is created anyway');
   assert.equal(runtime.files.get(SKILL), shipped('skills/codetriage/SKILL.md'));
   assert.ok(manifestOf(runtime).files[key(SKILL)], 'and the record is rebuilt');
 });
@@ -152,7 +161,7 @@ test('an unwritable cache costs the record, not the run', async () => {
   };
 
   const { result } = await installAll(runtime);
-  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 4);
+  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 5);
   assert.ok(!runtime.files.has(MANIFEST), 'the manifest was simply not written');
 });
 
@@ -260,7 +269,7 @@ test('each row is saved with its own file, so a later save failure keeps the row
   };
 
   const { result, stderr } = await installAll(runtime);
-  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 4, 'every file is still written');
+  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 5, 'every file is still written');
   assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT), 'the first file row survived the later failures');
   assert.equal(manifestOf(runtime).files[key(COMMAND)], undefined, 'the rows after the first save are the ones lost');
   assert.match(stderr.text, /could not record the installed files/);

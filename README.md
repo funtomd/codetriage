@@ -121,14 +121,14 @@ Without `setup`, any MCP client takes the entry by hand (Claude Code and Codex s
 ```
 
 `setup` also installs a `codetriage` skill for each selected agent (it tells the agent when to call the
-tool and forbids inventing numbers) and, for opencode, the `/codetriage` command. Both are files we
-manage: setup records the sha256 of each file as it writes it, in `installed-files.json` in the user
-cache directory, and a file that still holds that hash is replaced with the new version and reported as
-updated — so a new skill or command reaches you on the next `setup`. A file you edited, or one that was
-installed before that record existed, is left alone and reported, and nothing is ever removed. If you
-installed before that record existed and never edited these files, run
-`codetriage setup --adopt-assets` once: it records the files already on disk without writing them. After
-that, updates are automatic.
+tool and forbids inventing numbers) and, for opencode, the `/codetriage` and `/codetriage-refresh`
+commands. All three are files we manage: setup records the sha256 of each file as it writes it, in
+`installed-files.json` in the user cache directory, and a file that still holds that hash is replaced
+with the new version and reported as updated — so a new skill or command reaches you on the next
+`setup`. A file you edited, or one that was installed before that record existed, is left alone and
+reported, and nothing is ever removed. If you installed before that record existed and never edited
+these files, run `codetriage setup --adopt-assets` once: it records the files already on disk
+without writing them. After that, updates are automatic.
 
 The handshake answers immediately; the analysis runs once, on the first `tools/call`, over the
 directory the agent runs in. The server speaks MCP `2025-06-18` (`2026-07-28` if the client asks).
@@ -145,14 +145,15 @@ slower than typing the command that already knows which report it wants:
 | `/codetriage src/modules` | `files` and `summary` narrowed to that prefix |
 | `/codetriage all` | every row as `metrics.ndjson` writes it — for processing, not for reading in the chat |
 | `/codetriage cycles`, `/codetriage duplicates` | the cycle groups with their cuts, the clone pairs |
+| `/codetriage-refresh` | `fresh: true` on `summary`, then `codetriage slice` in the working directory — see "The tool surface" below |
 
 Everything typed after the command reaches it as `$ARGUMENTS`, so a bare path and a question
 (`/codetriage what should I fix first`) both work, and a bare report name is that report rather than a
-path. The command belongs to opencode (`~/.config/opencode/commands/codetriage.md`, written by
-`setup`); Claude Code and Codex get the skill and no command file, so there you name the tool — "use
-codetriage" — or just ask the question.
+path. The commands belong to opencode (`~/.config/opencode/commands/codetriage.md` and
+`codetriage-refresh.md`, written by `setup`); Claude Code and Codex get the skill and no command
+file, so there you name the tool — "use codetriage" — or just ask the question.
 
-It is not a second tool: the command calls the same MCP server with the same `report` values, so the
+It is not a second tool: the commands call the same MCP server with the same `report` values, so the
 answers, the limits and the per-session cache are the ones in "The tool surface" below. For a run
 outside the chat — in a terminal, in CI, in a diff — it is still `codetriage slice`.
 
@@ -210,7 +211,10 @@ A server computes its slice once per process and never re-reads it, so after edi
 answers with the old numbers until you pass `fresh: true` on any call: the analysis runs again over
 the server's root and the answer — marked `fresh: true` — comes from the new rows, while a cached
 answer carries no such key. A rebuild that fails answers the usual analysis error and leaves the
-previous slice in place, so the server keeps answering.
+previous slice in place, so the server keeps answering. In opencode `/codetriage-refresh` does
+exactly this, and then runs `codetriage slice` when the files on disk are wanted too. The two are
+independent: `fresh: true` never writes `.codetriage`, and `slice` never refreshes the server's
+cached slice.
 
 ## Output: `metrics/v1`
 
