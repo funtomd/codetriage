@@ -19,6 +19,12 @@ With no path, call `report: "summary"`, then `report: "files"` with `n: 10`, and
 `report: "cycles"` on your own whenever the question is about the dependency graph, a tangle or
 what imports what.
 
+When `$ARGUMENTS` is the name of a report rather than a path — `all`, `cycles`, `duplicates`,
+`summary`, `files` — call exactly that report over the whole repository, with no `path`. `all` is
+every row `metrics.ndjson` writes and reaches ~675 KB on a three-thousand-file repository: never paste
+the rows into the chat, report how many came back and point at `codetriage slice`, which writes the
+same rows to `metrics.ndjson` for the person to process.
+
 Cuts come only from `report: "cycles"` and `report: "deps"`, and those two also carry the full edge
 list of a cycle. `report: "file"` carries the file's `imports`/`importedBy` — capped, with the true
 totals — and its cycle as `{kind, members}`: no cuts. `report: "all"` is every row as

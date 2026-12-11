@@ -131,11 +131,14 @@ slower than typing the command that already knows which report it wants:
 | `/codetriage` | `summary`, then `files` with `n: 10`, over the directory the agent is in |
 | `/codetriage src/api/users.ts` | `file` and `deps` for that file: its record and score, its imports and importers, the cycle it sits in and the cuts that break it |
 | `/codetriage src/modules` | `files` and `summary` narrowed to that prefix |
+| `/codetriage all` | every row as `metrics.ndjson` writes it — for processing, not for reading in the chat |
+| `/codetriage cycles`, `/codetriage duplicates` | the cycle groups with their cuts, the clone pairs |
 
 Everything typed after the command reaches it as `$ARGUMENTS`, so a bare path and a question
-(`/codetriage what should I fix first`) both work. The command belongs to opencode
-(`~/.config/opencode/commands/codetriage.md`, written by `setup`); Claude Code and Codex get the skill
-and no command file, so there you name the tool — "use codetriage" — or just ask the question.
+(`/codetriage what should I fix first`) both work, and a bare report name is that report rather than a
+path. The command belongs to opencode (`~/.config/opencode/commands/codetriage.md`, written by
+`setup`); Claude Code and Codex get the skill and no command file, so there you name the tool — "use
+codetriage" — or just ask the question.
 
 It is not a second tool: the command calls the same MCP server with the same `report` values, so the
 answers, the limits and the per-session cache are the ones in "The tool surface" below. For a run
