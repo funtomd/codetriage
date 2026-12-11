@@ -6,7 +6,10 @@ Use the codetriage MCP tool on the repository in the working directory.
 
 When `$ARGUMENTS` names one file (a path naming a single file in the slice, e.g. `src/api/users.ts`),
 call `report: "file"` with that `path`, and `report: "deps"` with the same `path` when the question
-is how to untangle it — `deps` needs `path` too.
+is how to untangle it or who imports this file / what it imports — `deps` needs `path` too. Both
+answer both directions: `imports` and `importedBy` stop at 50 paths with the true totals beside them
+in `importsTotal` and `importedByTotal`, so quote the total and never present a truncated list as
+every importer or every import.
 
 When `$ARGUMENTS` names a directory or a prefix (e.g. `src`, `src/modules`), call `report: "files"`
 with `path` set to that prefix, and `report: "summary"` with the same `path`. Never `report: "file"`

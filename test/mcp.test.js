@@ -649,12 +649,13 @@ test('cycles still refuses a path, and metric is still refused outside files', (
   assert.match(report({ report: 'summary', metric: 'loc' }, rooted, WINDOWS).error.message, /metric and n apply to report=files/);
 });
 
-test('the tool description names the path forms, the scope field and deps', () => {
+test('the tool description names the path forms, the scope field, deps and the edge totals', () => {
   const frame = call({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
   const { description } = frame.result.tools[0];
   assert.match(description, /`path` narrows summary/);
   assert.match(description, /scope/);
   assert.match(description, /deps/);
+  assert.match(description, /importedByTotal/, 'the description says deps and file carry the true importer total');
 });
 
 test('every report value answers over the stdio frame path', async () => {
