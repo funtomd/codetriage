@@ -3,6 +3,8 @@
 // path. It renders from the slice it is given, ranked by the one ranker, so two
 // renders of one slice are byte-identical (architecture.md § Ranking, § Artifacts).
 
+import pkg from '../../package.json' with { type: 'json' };
+
 import { rank } from '../core/rank.js';
 
 function esc(value) {
@@ -50,6 +52,7 @@ export function render(slice) {
 <style>
 body{font-family:system-ui,sans-serif;margin:2rem;color:#1a1a1a}
 h1{font-size:1.4rem}
+.ver{font-size:.72em;font-weight:400;color:#6b7280;margin-left:.4rem}
 section{margin:1.5rem 0}
 table{border-collapse:collapse;width:100%}
 th,td{border:1px solid #ddd;padding:.35rem .5rem;text-align:left}
@@ -57,7 +60,7 @@ th{background:#f4f4f4}
 </style>
 </head>
 <body>
-<h1>codetriage report</h1>
+<h1>codetriage report <span class="ver">${esc(pkg.version)}</span></h1>
 <section id="counts"><h2>Counts</h2><p>${esc(counts.files)} files, ${esc(counts.cycles)} cycles, ${esc(counts.clones)} clone pairs</p></section>
 <section id="analyzers"><h2>Analyzers</h2><table><thead><tr><th>analyzer</th><th>status</th><th>reason</th></tr></thead><tbody>${analyzerRows}</tbody></table></section>
 <section id="weights"><h2>Ranking weights</h2><table><thead><tr><th>field</th><th>weight</th></tr></thead><tbody>${weightRows}</tbody></table></section>

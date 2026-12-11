@@ -17,6 +17,7 @@
 
 import { externalImporterCounts } from '../core/graph.js';
 import { rank } from '../core/rank.js';
+import pkg from '../../package.json' with { type: 'json' };
 
 // A row is an array, not an object: 3 090 files of named keys cost megabytes in a
 // file that ships next to triage.html. The order is fixed here and read by the
@@ -142,6 +143,7 @@ html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
 header{padding:11px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--panel)}
 h1{font-size:16px;margin:0;font-weight:600;white-space:nowrap}
+.ver{font-size:11px;font-weight:400;color:var(--mut);margin-left:6px;letter-spacing:0}
 .sub{color:var(--mut);font-size:12px}
 .tools{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 input[type=search]{background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:210px;font-size:13px}
@@ -216,7 +218,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 <body>
 <div id="app">
   <header>
-    <h1>codetriage graph</h1>
+    <h1>codetriage graph<span class="ver">${esc(pkg.version)}</span></h1>
     <div class="sub">${esc(counts)}</div>
     <div class="tools">
       <input id="q" type="search" placeholder="search a path or a name" aria-label="search a path or a name">

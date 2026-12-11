@@ -5,8 +5,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import pkg from '../package.json' with { type: 'json' };
+
 import { render } from '../src/consumers/html.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
+
+test('the page names the library version it was written by', () => {
+  const html = render(sampleSlice);
+  assert.ok(html.includes(`<span class="ver">${pkg.version}</span>`), 'the h1 carries the version');
+  assert.equal((html.match(/class="ver"/g) ?? []).length, 1, 'once, in the title');
+});
 
 test('the page references no http or https resource and carries no script', () => {
   const html = render(sampleSlice);

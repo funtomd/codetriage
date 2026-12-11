@@ -9,6 +9,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import pkg from '../package.json' with { type: 'json' };
+
 import { render } from '../src/consumers/graph-html.js';
 import { enrichCycleGroup } from '../src/core/graph.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
@@ -54,6 +56,11 @@ test('the page references nothing external and loads no script', () => {
   assert.ok(!/<script[^>]*\bsrc=/i.test(html), 'no external script source');
   assert.ok(!/\bfetch\s*\(/.test(html), 'no fetch');
   assert.ok(!/\bimport\s*\(/.test(html), 'no dynamic import');
+});
+
+test('the page names the library version it was written by', () => {
+  const html = render(sampleSlice);
+  assert.ok(html.includes(`<span class="ver">${pkg.version}</span>`), 'the header carries the version');
 });
 
 test('the four levels are offered and cycles is still the default', () => {
