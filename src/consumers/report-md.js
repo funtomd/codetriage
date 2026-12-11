@@ -4,6 +4,7 @@
 // nothing machine-specific and no clock, so two renders of one slice are identical.
 
 import { rank } from '../core/rank.js';
+import { areaOf } from '../core/fold.js';
 import { cyclesPayload } from './mcp.js';
 
 const DASH = '—';
@@ -29,12 +30,6 @@ function table(head, rows) {
 function measuredSum(files, field) {
   const values = files.filter((file) => typeof file[field] === 'number');
   return values.length === 0 ? null : values.reduce((total, file) => total + file[field], 0);
-}
-
-// The top-level folder of a path; a file at the root belongs to the root itself.
-function areaOf(path) {
-  const at = String(path).indexOf('/');
-  return at < 0 ? '.' : String(path).slice(0, at);
 }
 
 export function renderReport(slice) {
@@ -80,7 +75,8 @@ export function renderReport(slice) {
     lines.push('');
   }
 
-  // 3. Per top-level area.
+  // 3. Per area: the same two-segment fold report=group and the graph page use, so the
+  // three artefacts of one run cannot disagree about what an area is.
   const areas = new Map();
   for (const file of files) {
     const key = areaOf(file.path);
@@ -134,7 +130,7 @@ export function renderReport(slice) {
     partners.get(b).add(a);
   }
   const hotspots = files
-    .filter((file) => typeof file.dup_lines === 'number')
+    .filter((file) => typeof file.dup_lines === 'number' && file.dup_lines > 0)
     .sort((a, b) => b.dup_lines - a.dup_lines || byPath(a.path, b.path))
     .slice(0, HOTSPOT_N);
   lines.push('## Duplicate hotspots', '');
