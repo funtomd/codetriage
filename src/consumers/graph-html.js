@@ -289,8 +289,9 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     <div class="footnote" id="note"></div>
     <div class="blank" id="blank" hidden><strong>No import cycles in this slice</strong><span>The other levels are still there.</span></div>
   </div>
-  <section class="report" id="report" hidden>${report}</section>
+  <section class="report" id="report" hidden></section>
 </div>
+<template id="report-src">${report}</template>
 <script type="application/json" id="data">${json}</script>
 <script>
 (function () {
@@ -333,6 +334,19 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     bg: '#0d1117', panel: '#161b22', line: '#2b333d', fg: '#e6edf3', mut: '#8b949e',
     acc: '#58a6ff', bad: '#f85149', in: '#3fb950', out: '#f0883e', edge: '#7d8590',
   };
+
+  // A block carries its folder's hue, filled at 17 % so the links behind it stay
+  // visible: a solid block is a hole in the graph. The pilot took md5 of the first
+  // four segments mod 8; FNV-1a is the same idea without a hash library, and it is
+  // just as stable across runs.
+  var COLORS = ['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#14b8a6', '#ef4444', '#eab308', '#ec4899'];
+
+  function colorFor(path) {
+    var key = String(path).split('/').slice(0, 4).join('/');
+    var hash = 2166136261;
+    for (var i = 0; i < key.length; i += 1) { hash ^= key.charCodeAt(i); hash = Math.imul(hash, 16777619); }
+    return COLORS[(hash >>> 0) % COLORS.length];
+  }
 
   function el(tag, attrs, parent) {
     var node = document.createElementNS(NS, tag);
@@ -439,7 +453,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       return {
         id: at, path: key, key: key,
         label: key === '.' ? '(root)' : shortName(parts.length > 2 ? '\\u2026/' + parts.slice(-2).join('/') : key),
-        x: 0, y: 0, w: 160, h: 26, cyc: 0, ce: 0, ca: 0, files: 0, depth: 0,
+        x: 0, y: 0, w: 160, h: 26, color: colorFor(key), cyc: 0, ce: 0, ca: 0, files: 0, depth: 0,
       };
     });
     FILES.forEach(function (row, at) {
@@ -468,7 +482,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     var nodes = ids.map(function (fileId, n) {
       return {
         id: n, file: fileId, path: pathOf(fileId), label: shortName(baseOf(pathOf(fileId))),
-        x: 0, y: 0, w: 160, h: 26, cyc: inCycle(fileId) ? 1 : 0, ce: 0, ca: 0, files: 1,
+        x: 0, y: 0, w: 160, h: 26, color: colorFor(pathOf(fileId)), cyc: inCycle(fileId) ? 1 : 0, ce: 0, ca: 0, files: 1,
       };
     });
     var at = {};
@@ -588,7 +602,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         nodes[at] = {
           id: at, path: FILES[at][I.path], label: baseOf(FILES[at][I.path]),
           x: sx + Math.cos(angle) * dist - size / 2, y: sy + Math.sin(angle) * dist - size / 2,
-          w: size, h: size, cyc: inCycle(at) ? 1 : 0, ce: 0, ca: 0,
+          w: size, h: size, color: colorFor(FILES[at][I.path]), cyc: inCycle(at) ? 1 : 0, ce: 0, ca: 0,
         };
       }
     });
@@ -645,7 +659,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         var node = {
           id: nodes.length, path: FILES[m][I.path], label: baseOf(FILES[m][I.path]),
           x: cx + Math.cos(angle) * R - size / 2, y: cy + Math.sin(angle) * R - size / 2,
-          w: size, h: size, cyc: 1, ce: 0, ca: 0, ext: 0,
+          w: size, h: size, color: colorFor(FILES[m][I.path]), cyc: 1, ce: 0, ca: 0, ext: 0,
         };
         placed[m] = node;
         nodes.push(node);
@@ -683,7 +697,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
         var node = {
           id: nodes.length, path: FILES[entry.from][I.path], label: baseOf(FILES[entry.from][I.path]),
           x: cx + Math.cos(angle) * dist - 4, y: cy + Math.sin(angle) * dist - 4,
-          w: 8, h: 8, cyc: 0, ce: 0, ca: 0, ext: 1,
+          w: 8, h: 8, color: '#5b6572', cyc: 0, ce: 0, ca: 0, ext: 1,
         };
         nodes.push(node);
         entry.to.forEach(function (m) {
@@ -734,7 +748,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       return {
         id: at, path: src.path,
         label: base.mode === 'dots' ? src.path.split('/').slice(-2).join('/') : src.label,
-        x: 0, y: 0, w: 160, h: 26, cyc: src.cyc, ce: 0, ca: 0,
+        x: 0, y: 0, w: 160, h: 26, color: src.color, cyc: src.cyc, ce: 0, ca: 0,
       };
     });
     var edges = [];
@@ -836,7 +850,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     var gNodes = el('g', {}, vp);
     view.nodes.forEach(function (n) {
       var g = el('g', { class: 'node', 'data-id': n.id, transform: 'translate(' + n.x + ',' + n.y + ')' }, gNodes);
-      el('rect', { width: n.w, height: n.h, rx: 6, fill: C.panel, stroke: C.line }, g);
+      el('rect', { width: n.w, height: n.h, rx: 6, fill: n.color + '2b', stroke: n.color }, g);
       var text = el('text', {
         x: n.w / 2, y: view.mode === 'dots' ? n.h + 12 : n.h / 2,
         'text-anchor': 'middle', class: view.mode === 'dots' ? 't' : '',
@@ -944,9 +958,9 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       var ringed = keep !== null && keep[n.id];
       ctx.globalAlpha = shown ? 1 : 0.05;
       roundRect(n.x, n.y, n.w, n.h, Math.min(2, n.w / 2));
-      ctx.fillStyle = C.panel;
+      ctx.fillStyle = n.color + '2b';
       ctx.fill();
-      ctx.strokeStyle = ringed ? '#fff' : C.line;
+      ctx.strokeStyle = ringed ? '#fff' : n.color;
       ctx.lineWidth = (ringed ? 2 : 1.2) * s;
       ctx.stroke();
       if (n.cyc) {
@@ -1387,10 +1401,14 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     tab.addEventListener('click', function () { show(tab.getAttribute('data-view')); });
   });
 
-  // The report is the other half of the same page: the tables behind the picture.
+  // The report is the other half of the same page: the tables behind the picture. Its
+  // markup waits in a template, so a 3 000-row table is not 25 000 live elements in the
+  // document the graph draws into; it is built the first time the tab is opened.
   var reportTab = document.getElementById('reportTab');
   var reportEl = document.getElementById('report');
+  var reportSrc = document.getElementById('report-src');
   reportTab.addEventListener('click', function () {
+    if (reportSrc && !reportEl.firstChild) reportEl.appendChild(reportSrc.content.cloneNode(true));
     var on = reportEl.hidden;
     reportEl.hidden = !on;
     stage.hidden = on;

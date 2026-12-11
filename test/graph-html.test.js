@@ -319,9 +319,20 @@ test('the legend and the drawing take their colours from that one palette', () =
     assert.equal(drawn[name], palette[name], `the drawing's ${name} is the palette's ${name}`);
   }
 
-  // No folder hue, no second palette: every colour is the nine, a neutral the pilot's
-  // own stylesheet uses, or the brand mark's three (src/consumers/brand.js).
-  const allowed = new Set([...Object.values(palette), '#21262d', '#5b6572', '#7d8590', '#ffb3af', '#1c2128', '#f5f5f5', '#111111', '#d79702']);
+  // No second palette: every colour is the nine, the pilot's eight folder hues, a
+  // neutral the pilot's own stylesheet uses, or the brand mark's three
+  // (src/consumers/brand.js).
+  const hues = [...(html.match(/var COLORS = \[([^\]]*)\]/) || [])[1]?.matchAll(/'(#[0-9a-f]{6})'/g) || []].map((m) => m[1]);
+  const allowed = new Set([...Object.values(palette), ...hues, '#21262d', '#5b6572', '#7d8590', '#ffb3af', '#1c2128', '#f5f5f5', '#111111', '#d79702']);
   const used = new Set([...html.matchAll(/#([0-9a-f]{6})(?:[0-9a-f]{2})?\b/gi)].map((m) => `#${m[1].toLowerCase()}`));
   assert.deepEqual([...used].filter((hex) => !allowed.has(hex)), [], 'nothing invented in the stylesheet or the script');
+});
+
+test('a block carries its folder hue, filled thin enough to see the links through it', () => {
+  const html = render(sampleSlice);
+  assert.match(html, /var COLORS = \['#3b82f6', '#22c55e', '#f59e0b', '#a855f7', '#14b8a6', '#ef4444', '#eab308', '#ec4899'\]/, 'the pilot\'s eight folder hues, in its order');
+  assert.ok(html.includes("fill: n.color + '2b'"), 'the SVG block is filled at 17 %, so an edge behind it still reads');
+  assert.ok(html.includes("ctx.fillStyle = n.color + '2b'"), 'the canvas block is filled the same way');
+  assert.ok(html.includes('stroke: n.color'), 'and the stroke carries the hue at full strength');
+  assert.ok(!html.includes('fill: C.panel'), 'a flat panel-coloured block is a hole in the graph');
 });
