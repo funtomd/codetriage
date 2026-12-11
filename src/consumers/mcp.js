@@ -59,7 +59,9 @@ const TOOLS = [
       '(`by`, `metric` loc | rloc | dup_lines | complexity | logic_complexity | files, n up to 200), and problems names',
       'the pointed lists (`kind` unmeasured, long_method, duplicate_hotspot, cycle_member, orphan, n up to 200), each answering',
       'the true `total` with the list truncated to n. `orphan` is the files nobody imports, with a second list of files only',
-      'tests import; zero importers is a candidate for dead code, never proof, because a dynamic import, a decorator or an',
+      'tests import (a path under test/, tests/, __tests__/ or e2e/, or a *.spec.*, *.int-spec.* or *.test.* file); an importer',
+      'must be another file there, so a file that imports only itself is an orphan, while deps still shows that self-import.',
+      'Zero importers is a candidate for dead code, never proof, because a dynamic import, a decorator or an',
       'entry point can hide a reference. jscpd\'s thresholds are the config\'s (`analyzers.jscpd.minTokens` and `minLines`),',
       'so a clone below them is not in the slice at all.',
       'Every answer is bounded by n — at most 200 for group and problems,',
@@ -398,9 +400,11 @@ function compareBytes(a, b) {
 
 // A path under a test folder or carrying a test suffix: an importer from here is a test,
 // not production code. Used only by the orphan list, to tell "nobody imports it" from
-// "only the tests do".
+// "only the tests do". The list is the conventions in the wild: Jest and Vitest put a
+// suite in `tests/` or `__tests__/` and a file beside its subject as `*.test.*` or
+// `*.spec.*`, and an end-to-end suite lives under `e2e/`.
 function isTestPath(path) {
-  return /(^|\/)(test|__tests__)\//.test(path) || /\.(spec|int-spec)\./.test(path);
+  return /(^|\/)(test|tests|__tests__|e2e)\//.test(path) || /\.(spec|int-spec|test)\./.test(path);
 }
 
 function sliceEdges(slice) {
@@ -433,6 +437,19 @@ function graphOf(slice, path) {
     importedByTotal: sortedImporters.length,
     scc: group ? { id: group.id ?? null, size: group.members.length } : null,
   };
+}
+
+// The importers of one file, its own self-import excluded: the orphan list asks who else
+// imports the file, and a file importing itself is still dead. graphOf and deps keep the
+// self-import, because "who imports this path" legitimately includes it there.
+function otherImporters(slice, path) {
+  const importers = new Set();
+  for (const edge of sliceEdges(slice)) {
+    if (!Array.isArray(edge) || edge.length < 2) continue;
+    const [from, to] = edge;
+    if (to === path && from !== path) importers.add(from);
+  }
+  return importers;
 }
 
 function cutsOf(group) {
@@ -679,21 +696,22 @@ function problemsReport(slice, params, runtime) {
       .sort((a, b) => b.dup_lines - a.dup_lines || compareBytes(a.path, b.path))
       .map((file) => ({ path: file.path, dup_lines: file.dup_lines, clone_pairs: pairs.get(file.path) ?? 0 }));
   } else if (kind === 'orphan') {
-    // Nobody imports it, judged by graphOf, the neighbour computation `file` and `deps`
-    // answer with, so the three cannot disagree about what imports what. Zero importers
-    // is a candidate for dead code, not proof: a dynamic import, a decorator, a module
-    // registered by string or an entry point can hide a reference. A row with
-    // `importedBy: 0` carries `testOnly: false`; the opposite list holds the files whose
-    // importers are all test paths, so a production orphan and a tests-only one never
-    // read as the same finding. `total` counts the zero-importer rows alone.
+    // Nobody imports it, read from the slice's own edges. Zero importers is a candidate
+    // for dead code, not proof: a dynamic import, a decorator, a module registered by
+    // string or an entry point can hide a reference. Unlike graphOf (and `deps`), the file
+    // itself is not an importer here: `[a, a]` alone leaves a.ts an orphan, because dead
+    // code that only imports itself is dead. A row with `importedBy: 0` carries
+    // `testOnly: false`; the opposite list holds the files whose importers are all test
+    // paths, so a production orphan and a tests-only one never read as the same finding.
+    // `total` counts the zero-importer rows alone.
     const orphans = [];
     const testOnly = [];
     for (const file of files) {
-      const graph = graphOf(slice, file.path);
-      if (graph.importedByTotal === 0) {
+      const importers = [...otherImporters(slice, file.path)];
+      if (importers.length === 0) {
         orphans.push({ path: file.path, importedBy: 0, testOnly: false });
-      } else if (graph.importedByTotal === graph.importedBy.length && graph.importedBy.every(isTestPath)) {
-        testOnly.push({ path: file.path, importedBy: graph.importedByTotal, testOnly: true });
+      } else if (importers.every(isTestPath)) {
+        testOnly.push({ path: file.path, importedBy: importers.length, testOnly: true });
       }
     }
     rows = orphans.sort((a, b) => compareBytes(a.path, b.path));
