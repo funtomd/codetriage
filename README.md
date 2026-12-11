@@ -86,8 +86,8 @@ Without `setup`, any MCP client takes the entry by hand (Claude Code and Codex s
 
 `setup` also installs a `codetriage` skill for each selected agent (it tells the agent when to call the
 tool and forbids inventing numbers) and, for opencode, the `/codetriage` command. Both are files we
-manage: every setup writes the sha256 of what it wrote into `installed-files.json` in the user cache
-directory, and a file that still holds that hash is replaced with the new version and reported as
+manage: setup records the sha256 of each file as it writes it, in `installed-files.json` in the user
+cache directory, and a file that still holds that hash is replaced with the new version and reported as
 updated — so a new skill or command reaches you on the next `setup`. A file you edited, or one that was
 installed before that record existed, is left alone and reported, and nothing is ever removed.
 

@@ -37,8 +37,9 @@ function sink() {
 
 async function installAll(runtime, options = {}) {
   const stdout = sink();
-  const result = await installIntegrations({ runtime, env: {}, stdout, stderr: sink(), home: HOME, ...options });
-  return { result, stdout };
+  const stderr = sink();
+  const result = await installIntegrations({ runtime, env: {}, stdout, stderr, home: HOME, ...options });
+  return { result, stdout, stderr };
 }
 
 const asset = (result, agent, kind) => result.assets.find((entry) => entry.agent === agent && entry.kind === kind);
@@ -153,4 +154,114 @@ test('an unwritable cache costs the record, not the run', async () => {
   const { result } = await installAll(runtime);
   assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 4);
   assert.ok(!runtime.files.has(MANIFEST), 'the manifest was simply not written');
+});
+
+// The five runs below are the failure this fix is about: a file written by one version, no row for
+// it, and a different version next time. Each one asserts the bytes on disk and the manifest row,
+// because an action word alone would pass over a file that was written but never recorded.
+
+const SKILL_TEXT = shipped('skills/codetriage/SKILL.md');
+const COMMAND_TEXT = shipped('commands/codetriage.md');
+const rowFor = (text, version = VERSION) => ({ sha256: sha(text), version });
+const manifestWith = (rows) => JSON.stringify({ files: rows });
+
+test('a file from the previous version is replaced and its new row is saved', async () => {
+  const v1 = 'the skill as version one shipped it\n';
+  const runtime = makeMemoryRuntime({ files: new Map([[SKILL, v1], [MANIFEST, manifestWith({ [key(SKILL)]: rowFor(v1, '0.0.1') })]]) });
+
+  const { result } = await installAll(runtime);
+  const skill = asset(result, 'opencode', 'skill');
+  assert.equal(skill.action, 'updated');
+  assert.equal(runtime.files.get(SKILL), SKILL_TEXT, 'the untouched v1 file holds the new text');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT), 'and the row describes the new text');
+});
+
+test('a row that is missing or stale is healed when the file already holds our bytes', async () => {
+  const stale = { [key(SKILL)]: rowFor('a hash nothing on disk has\n', '0.0.1') };
+  for (const rows of [undefined, stale]) {
+    const files = new Map([[SKILL, SKILL_TEXT]]);
+    if (rows) files.set(MANIFEST, manifestWith(rows));
+    const runtime = makeMemoryRuntime({ files });
+
+    const { result } = await installAll(runtime);
+    assert.equal(asset(result, 'opencode', 'skill').action, 'already');
+    assert.equal(runtime.files.get(SKILL), SKILL_TEXT, 'nothing is rewritten');
+    assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT), 'the row is rewritten to the bytes on disk');
+  }
+});
+
+test('a wrong row leaves that file alone and does not stop the good one updating in the same run', async () => {
+  const v1command = 'the command as version one shipped it\n';
+  const runtime = makeMemoryRuntime({
+    files: new Map([
+      [SKILL, 'a skill I wrote myself\n'],
+      [COMMAND, v1command],
+      [MANIFEST, manifestWith({ [key(SKILL)]: rowFor('a hash nothing on disk has\n', '0.0.1'), [key(COMMAND)]: rowFor(v1command, '0.0.1') })],
+    ]),
+  });
+
+  const { result } = await installAll(runtime);
+  const skill = asset(result, 'opencode', 'skill');
+  assert.equal(skill.action, 'skipped');
+  assert.match(skill.detail, /edited after it was installed/);
+  assert.equal(runtime.files.get(SKILL), 'a skill I wrote myself\n', 'the mismatched file is not overwritten');
+  assert.equal(manifestOf(runtime).files[key(SKILL)].sha256, sha('a hash nothing on disk has\n'), 'and its row is not touched');
+
+  assert.equal(asset(result, 'opencode', 'command').action, 'updated');
+  assert.equal(runtime.files.get(COMMAND), COMMAND_TEXT, 'the good file still updates');
+  assert.deepEqual(manifestOf(runtime).files[key(COMMAND)], rowFor(COMMAND_TEXT), 'and its row is saved');
+});
+
+test('a write whose row was lost is healed, not reported as an edit', async () => {
+  // The file holds exactly what this version ships and the manifest has no row: same version, so the
+  // bytes prove the file is ours and the row is written back without a word about editing.
+  const runtime = makeMemoryRuntime({ files: new Map([[SKILL, SKILL_TEXT]]) });
+
+  const { result, stdout } = await installAll(runtime);
+  assert.equal(asset(result, 'opencode', 'skill').action, 'already');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT), 'the lost row is written');
+  assert.doesNotMatch(stdout.text, /differs|edited/);
+  assert.equal(runtime.files.get(SKILL), SKILL_TEXT);
+});
+
+test('an unwritable cache reports the loss, and the next run heals the file it wrote', async () => {
+  const runtime = makeMemoryRuntime();
+  const writeText = runtime.writeText;
+  runtime.writeText = (target, text) => {
+    if (norm(target).startsWith(CACHE)) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    writeText(target, text);
+  };
+
+  const first = await installAll(runtime);
+  const skill = asset(first.result, 'opencode', 'skill');
+  assert.equal(skill.action, 'installed', 'the file is written and the run succeeds');
+  assert.equal(first.result.skipped, false);
+  assert.equal(runtime.files.get(SKILL), SKILL_TEXT);
+  assert.ok(!runtime.files.has(MANIFEST));
+  assert.ok(first.stdout.text.includes(`opencode — skill codetriage installed: ${skill.detail}`), 'the file is reported as installed');
+  assert.match(first.stderr.text, /could not record the installed files in .*installed-files\.json/, 'and the lost record is reported');
+
+  // The cache works again: with no row and our own bytes the file is not overwritten, it is recorded.
+  runtime.writeText = writeText;
+  const second = await installAll(runtime);
+  assert.equal(asset(second.result, 'opencode', 'skill').action, 'already');
+  assert.equal(runtime.files.get(SKILL), SKILL_TEXT, 'the file is left exactly as it was');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT), 'and the missing row is written');
+  assert.doesNotMatch(second.stdout.text, /differs|edited/);
+});
+
+test('each row is saved with its own file, so a later save failure keeps the rows already earned', async () => {
+  const runtime = makeMemoryRuntime();
+  const writeText = runtime.writeText;
+  let saves = 0;
+  runtime.writeText = (target, text) => {
+    if (norm(target) === MANIFEST && (saves += 1) > 1) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    writeText(target, text);
+  };
+
+  const { result, stderr } = await installAll(runtime);
+  assert.equal(result.assets.filter((entry) => entry.action === 'installed').length, 4, 'every file is still written');
+  assert.deepEqual(manifestOf(runtime).files[key(SKILL)], rowFor(SKILL_TEXT), 'the first file row survived the later failures');
+  assert.equal(manifestOf(runtime).files[key(COMMAND)], undefined, 'the rows after the first save are the ones lost');
+  assert.match(stderr.text, /could not record the installed files/);
 });

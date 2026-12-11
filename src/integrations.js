@@ -363,12 +363,16 @@ function readManifest(runtime) {
   }
 }
 
+// Writes the whole record and answers whether it landed. A failed save leaves the previous file in
+// place, so what is on disk always describes files that really were written; the caller reports the
+// loss once and the run finishes regardless.
 function saveManifest(runtime, files) {
   try {
     runtime.mkdirp(runtime.cacheDir());
     runtime.writeText(manifestFile(runtime), `${JSON.stringify({ files }, null, 2)}\n`);
+    return true;
   } catch {
-    // an unwritable cache costs one "differs" report on the next run, never a failed run
+    return false;
   }
 }
 
@@ -386,6 +390,9 @@ export function assetTargets(runtime, agent, home, env = {}) {
 // alone, and a file with no row at all (written before the record existed, or by hand) is a
 // person's file. Nothing is ever removed, and a failed read never causes a write. `recorded` is the
 // manifest row for this path, and `row` comes back only when the recorded state has to change.
+// The residual case this refuses to resolve: a file was written but its row was lost (the run died
+// before saving it, or the cache was unwritable) and a different version runs next — a lost row and
+// a person's edit are then the same bytes, so the file is left alone as unrecorded.
 export function installAsset(runtime, target, text, recorded) {
   if (runtime.exists(target.path)) {
     let current;
@@ -504,7 +511,7 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
   // a registration that failed for the CLI leaves the agent's skill in place, because the skill
   // is what a person sees in the agent, and reporting it is the point.
   const files = readManifest(runtime);
-  let recorded = false;
+  let saveFailure = null;
   const assets = [];
   for (const result of results) {
     for (const target of assetTargets(runtime, result.agent, resolvedHome, env)) {
@@ -512,13 +519,18 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
       const { row: entry, ...asset } = installAsset(runtime, target, text[target.kind], files[key]);
       if (entry) {
         files[key] = entry;
-        recorded = true;
+        // Saved with the write it describes, never once at the end: a run that dies before its next
+        // file has still recorded every file it finished. (One extra save per file is cheap, and a
+        // crash can then only lose the row for a file written microseconds before.)
+        if (!saveManifest(runtime, files) && saveFailure === null) saveFailure = manifestFile(runtime);
       }
       assets.push({ agent: result.agent.id, ...asset });
       write(assetRow(result.agent, asset));
     }
   }
-  if (recorded) saveManifest(runtime, files);
+  if (saveFailure !== null) {
+    note(`could not record the installed files in ${saveFailure}; a later version will then leave them alone`);
+  }
   return { results, assets, skipped: false };
 }
 
