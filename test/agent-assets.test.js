@@ -81,6 +81,18 @@ test('the shipped command routes by argument shape and names the graph sources',
   );
   assert.ok(
     flat.includes(
+      'When the question is what is duplicated, call `report: "duplicates"`, with `path` set to that prefix when the question names an area (`duplicates` keeps a pair when either file of it is under the prefix). It returns every clone pair with both paths and their line ranges, plus lines and tokens, never only a count: quote the pairs — file, line range, lines and tokens — not just how many there are.',
+    ),
+    'a duplication question routes to duplicates with path for an area, and the answer quotes pairs, not a count',
+  );
+  assert.ok(
+    flat.includes(
+      'call exactly that report over the whole repository, with no `path`, except `duplicates`: naming it still means the duplicates report, but call it with `path` set to the area the person named, and when the whole repository is genuinely wanted, say the answer is about 400 KB and quote the pairs selectively instead of dumping them.',
+    ),
+    'naming duplicates as a report still narrows it with path, or warns about the ~400 KB and quotes selectively',
+  );
+  assert.ok(
+    flat.includes(
       'Cuts come only from `report: "cycles"` and `report: "deps"`, and those two also carry the full edge list of a cycle. `report: "file"` carries the file\'s `imports`/`importedBy` — capped, with the true totals — and its cycle as `{kind, members}`: no cuts. `report: "all"` is every row as `metrics.ndjson` writes it: no edges, no score.',
     ),
     'the sources clause names where cuts and full cycle edges come from, and what file and all carry',
@@ -95,6 +107,18 @@ test('the shipped command routes by argument shape and names the graph sources',
   for (const report of named) {
     assert.ok(reports.includes(report), `the command names report "${report}", which src/consumers/mcp.js:25 does not define`);
   }
+});
+
+test('the shipped skill says duplicates answers pairs, not a count', () => {
+  const skill = shipped('skills/codetriage/SKILL.md');
+  const flat = skill.replace(/\s+/g, ' ').trim();
+
+  assert.ok(
+    flat.includes(
+      'and `report: "duplicates"` answers every clone pair with both paths and their line ranges, never only a count; `path` narrows `duplicates` to a subtree',
+    ),
+    'the skill says duplicates returns pairs with both paths and line ranges, and that path narrows it',
+  );
 });
 
 test('the parent directories are created, including one the agent did not have', async () => {

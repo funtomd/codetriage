@@ -656,6 +656,11 @@ test('the tool description names the path forms, the scope field, deps and the e
   assert.match(description, /scope/);
   assert.match(description, /deps/);
   assert.match(description, /importedByTotal/, 'the description says deps and file carry the true importer total');
+  assert.match(
+    description,
+    /every clone pair, not a count: both paths with the start and end line[\s\S]*pass `path` to narrow/,
+    'the description says duplicates returns pairs with both paths and line ranges, and that path narrows it',
+  );
 });
 
 test('every report value answers over the stdio frame path', async () => {
