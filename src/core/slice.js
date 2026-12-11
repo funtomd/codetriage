@@ -93,7 +93,9 @@ export async function slice(runtime, root, options = {}) {
     root: absoluteRoot,
     files,
     languages,
-    options: { timeoutMs: options.timeoutMs, minTokens: options.minTokens },
+    // An analyzer reads its own configuration entry from here (the duplication
+    // analyzer's clone thresholds today), so no adapter id leaks into the core.
+    options: { timeoutMs: options.timeoutMs, analyzers: config.analyzers },
     runtime,
     inputs: {},
   };

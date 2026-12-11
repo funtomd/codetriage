@@ -1,6 +1,6 @@
 // The typed reports that replace the SQL surface: the files filters (a range over a
 // measured metric, never over a null), the group roll-up (the same folder fold the graph
-// page draws), and the four pointed problem lists with their true totals. Every argument
+// page draws), and the five pointed problem lists with their true totals. Every argument
 // is validated where it is read, so an agent learns the surface instead of guessing.
 
 import test from 'node:test';
@@ -217,4 +217,46 @@ test('every problem list narrows to a prefix and echoes it', () => {
   assert.equal(payload.path, 'src/c.py');
   assert.equal(payload.total, 1);
   assert.deepEqual(payload.files.map((file) => file.path), ['src/c.py']);
+});
+
+// The orphan list is the files nobody imports, read from the slice's own edges. Zero
+// importers is a candidate for dead code, never proof, so the answer carries the count
+// and not a verdict.
+test('orphan names the files nobody imports', () => {
+  const payload = payloadOf({ report: 'problems', kind: 'orphan' });
+  assert.deepEqual(payload.files, [{ path: 'src/c.py', importedBy: 0, testOnly: false }], 'src/a.ts and src/b.ts import each other');
+  assert.equal(payload.total, 1, 'the total counts the zero-importer rows');
+  assert.deepEqual(payload.testOnly, { total: 0, files: [] }, 'nothing is imported from tests alone in the sample');
+});
+
+test('a tests-only importer is not an orphan, and neither is a src importer', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/dead.ts', 'src/only.ts', 'src/used.ts'),
+    edges: [
+      ['test/x.spec.ts', 'src/only.ts'],
+      ['src/consumer.ts', 'src/used.ts'],
+    ],
+    cycles: [],
+    clones: [],
+  };
+
+  const payload = payloadOf({ report: 'problems', kind: 'orphan' }, slice);
+  assert.deepEqual(payload.files.map((file) => [file.path, file.importedBy, file.testOnly]), [['src/dead.ts', 0, false]]);
+  assert.equal(payload.total, 1, 'a file the tests import is not an orphan');
+  assert.deepEqual(payload.testOnly.files.map((file) => [file.path, file.importedBy, file.testOnly]), [['src/only.ts', 1, true]], 'the tests-only list names it instead');
+  assert.equal(payload.testOnly.total, 1);
+});
+
+test('the orphan total stays honest past n', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/d1.ts', 'src/d2.ts', 'src/d3.ts', 'src/d4.ts', 'src/d5.ts'),
+    edges: [],
+    cycles: [],
+    clones: [],
+  };
+  const payload = payloadOf({ report: 'problems', kind: 'orphan', n: 2 }, slice);
+  assert.equal(payload.total, 5, 'five files, two returned');
+  assert.deepEqual(payload.files.map((file) => file.path), ['src/d1.ts', 'src/d2.ts']);
 });

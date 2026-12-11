@@ -56,6 +56,27 @@ test('an absent configuration file reads as the empty default', () => {
   assert.deepEqual(readConfig(runtime, 'codetriage.config.json'), emptyConfig());
 });
 
+// The analyzer options are numbers or nothing: a zero, a fraction, a string or an
+// unknown key is E_CONFIG like any other bad key, so a typo never silently falls back to
+// the analyzer's default.
+test('an analyzer accepts positive-integer options and refuses anything else', () => {
+  const config = parseConfig(JSON.stringify({ analyzers: { jscpd: { minTokens: 20, minLines: 3 } } }));
+  assert.deepEqual(config.analyzers.jscpd, { minTokens: 20, minLines: 3 });
+
+  for (const value of [0, -1, 1.5, '20', null]) {
+    assert.throws(
+      () => parseConfig(JSON.stringify({ analyzers: { jscpd: { minTokens: value } } })),
+      (error) => error instanceof ConfigError && error.code === 'E_CONFIG',
+      `${JSON.stringify(value)} is not a positive integer`,
+    );
+  }
+
+  assert.throws(
+    () => parseConfig(JSON.stringify({ analyzers: { jscpd: { threshold: 20 } } })),
+    (error) => error instanceof ConfigError && /names an unknown key: threshold/.test(error.message),
+  );
+});
+
 // --- the registry (5.3, 5.4, ordering) -------------------------------------
 
 test('an unknown analyzer in the configuration is E_CONFIG', () => {

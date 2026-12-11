@@ -31,7 +31,7 @@ const GROUP_BY = Object.freeze(['area', 'module', 'language']);
 const GROUP_FIELDS = Object.freeze(['loc', 'rloc', 'dup_lines', 'complexity', 'logic_complexity']);
 const GROUP_METRICS = Object.freeze([...GROUP_FIELDS, 'files']);
 
-const PROBLEM_KINDS = Object.freeze(['unmeasured', 'long_method', 'duplicate_hotspot', 'cycle_member']);
+const PROBLEM_KINDS = Object.freeze(['unmeasured', 'long_method', 'duplicate_hotspot', 'cycle_member', 'orphan']);
 
 // A per-file edge list is capped: an answer an agent must read, not a dump of the whole
 // graph. The total says how many there were, so a truncated list never reads as "all".
@@ -57,8 +57,12 @@ const TOOLS = [
       'keep only rows whose value was measured and inside the range, so a missing measurement is never a zero, and',
       'in_cycle keeps the rows that are (or are not) in a cycle. group rolls the rows up per area, module or language',
       '(`by`, `metric` loc | rloc | dup_lines | complexity | logic_complexity | files, n up to 200), and problems names',
-      'the pointed lists (`kind` unmeasured, long_method, duplicate_hotspot, cycle_member, n up to 200), each answering',
-      'the true `total` with the list truncated to n. Every answer is bounded by n — at most 200 for group and problems,',
+      'the pointed lists (`kind` unmeasured, long_method, duplicate_hotspot, cycle_member, orphan, n up to 200), each answering',
+      'the true `total` with the list truncated to n. `orphan` is the files nobody imports, with a second list of files only',
+      'tests import; zero importers is a candidate for dead code, never proof, because a dynamic import, a decorator or an',
+      'entry point can hide a reference. jscpd\'s thresholds are the config\'s (`analyzers.jscpd.minTokens` and `minLines`),',
+      'so a clone below them is not in the slice at all.',
+      'Every answer is bounded by n — at most 200 for group and problems,',
       '1000 for files — and by the rows of the slice: there is no query language and no arbitrary SQL.',
       'Pass `fresh: true` on any call when the repository changed since the session started: the analysis runs again',
       'and the answer comes from the new rows; the slice is otherwise built once per server process and never re-read.',
@@ -392,6 +396,13 @@ function compareBytes(a, b) {
   return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 }
 
+// A path under a test folder or carrying a test suffix: an importer from here is a test,
+// not production code. Used only by the orphan list, to tell "nobody imports it" from
+// "only the tests do".
+function isTestPath(path) {
+  return /(^|\/)(test|__tests__)\//.test(path) || /\.(spec|int-spec)\./.test(path);
+}
+
 function sliceEdges(slice) {
   return Array.isArray(slice?.edges) ? slice.edges : [];
 }
@@ -667,6 +678,29 @@ function problemsReport(slice, params, runtime) {
       .filter((file) => typeof file.dup_lines === 'number' && file.dup_lines > 0)
       .sort((a, b) => b.dup_lines - a.dup_lines || compareBytes(a.path, b.path))
       .map((file) => ({ path: file.path, dup_lines: file.dup_lines, clone_pairs: pairs.get(file.path) ?? 0 }));
+  } else if (kind === 'orphan') {
+    // Nobody imports it, judged by graphOf, the neighbour computation `file` and `deps`
+    // answer with, so the three cannot disagree about what imports what. Zero importers
+    // is a candidate for dead code, not proof: a dynamic import, a decorator, a module
+    // registered by string or an entry point can hide a reference. A row with
+    // `importedBy: 0` carries `testOnly: false`; the opposite list holds the files whose
+    // importers are all test paths, so a production orphan and a tests-only one never
+    // read as the same finding. `total` counts the zero-importer rows alone.
+    const orphans = [];
+    const testOnly = [];
+    for (const file of files) {
+      const graph = graphOf(slice, file.path);
+      if (graph.importedByTotal === 0) {
+        orphans.push({ path: file.path, importedBy: 0, testOnly: false });
+      } else if (graph.importedByTotal === graph.importedBy.length && graph.importedBy.every(isTestPath)) {
+        testOnly.push({ path: file.path, importedBy: graph.importedByTotal, testOnly: true });
+      }
+    }
+    rows = orphans.sort((a, b) => compareBytes(a.path, b.path));
+    answer.testOnly = {
+      total: testOnly.length,
+      files: testOnly.sort((a, b) => compareBytes(a.path, b.path)).slice(0, n),
+    };
   } else {
     rows = files
       .filter((file) => file.in_cycle === true)
