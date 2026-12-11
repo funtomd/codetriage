@@ -79,7 +79,7 @@ the tangle (only the modules in a cycle), every file, and the cycles with their 
 effect — and the `report` tab holds the tables: the counts, the analyzer statuses, the ranking
 weights, every ranked file, the cycles and the clone pairs.
 
-Hover a block to light its imports (green) and importers (amber) while the rest of the page fades;
+Hover a block to light its imports (green) and importers (orange) while the rest of the page fades;
 click it to open its neighbourhood or, for a module folder, the module whole; `only problematic`
 keeps just the links that close a cycle. Drag to pan, wheel to zoom. In the tables, a row's heat says
 how far up the ranking it sits: **the top 5 % in red, the next 15 % faintly**, and a file inside an
