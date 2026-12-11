@@ -5,7 +5,7 @@
 
 import pkg from '../../package.json' with { type: 'json' };
 import { externalImporterCounts } from '../core/graph.js';
-import { areaOf, moduleKey, moduleOf } from '../core/fold.js';
+import { areaOf, moduleOf } from '../core/fold.js';
 import { rank, score } from '../core/rank.js';
 import { recordOf } from '../core/serialise.js';
 
@@ -594,7 +594,7 @@ function groupReport(slice, params, runtime) {
   const groups = new Map();
   for (const file of slice.files ?? []) {
     if (!underPrefix(slice, file.path, prefix, runtime)) continue;
-    const key = by === 'language' ? file.language : by === 'module' ? moduleKey(moduleOf(file.path)) : areaOf(file.path);
+    const key = by === 'language' ? file.language : by === 'module' ? moduleOf(file.path) : areaOf(file.path);
     let group = groups.get(key);
     if (group === undefined) {
       group = { key, files: 0 };

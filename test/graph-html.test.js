@@ -164,6 +164,31 @@ test('the module level groups a file under the key report=group answers', () => 
   assert.deepEqual(drawnKeys(page), groupKeys, 'the page and report=group name the same modules');
 });
 
+test('the module level keeps two same-named modules folders apart', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: ['src/modules/foo/d.ts', 'lib/modules/foo/e.ts'].map((path) => ({
+      path,
+      language: 'typescript',
+      loc: 10,
+      rloc: 8,
+      dup_lines: null,
+      in_cycle: false,
+      complexity: null,
+      logic_complexity: null,
+      long_method: null,
+      max_cx_per_fn: null,
+    })),
+    edges: [],
+    cycles: [],
+    clones: [],
+  };
+  const page = loadPage(render(slice));
+  page.clickTab('modules');
+
+  assert.deepEqual(drawnKeys(page), ['lib/modules/foo', 'src/modules/foo'], 'two nodes, keyed by the full path');
+});
+
 test('an edge that closes a cycle is flagged, an ordinary import is not', () => {
   const data = payloadOf(render(crossSlice));
   const flag = (from, to) => {

@@ -17,16 +17,10 @@ export function headSegments(dir, count) {
 // The area: the first two path segments.
 export const areaOf = (path) => headSegments(dirOf(path), 2);
 
-// The module: the first three segments. `src/modules/<name>` is exactly its first three
-// segments whenever that folder exists, and `src/modules` itself when it has no <name>,
-// so one rule covers both.
+// The module: the first three segments, and the key a module group is reported and drawn
+// under - never the bare `<name>`, because `src/modules/foo` and `lib/modules/foo` are two
+// unrelated modules. `src/modules/<name>` is exactly its first three segments whenever that
+// folder exists, and `src/modules` itself when it has no <name>, so one rule covers both.
 export const moduleOf = (path) => headSegments(dirOf(path), 3);
 
-// The key a module group is reported under: `src/modules/<name>` by its own name, every
-// other folder by its three-segment path. The same fold, a label an agent can read.
-export function moduleKey(modulePath) {
-  const match = /(?:^|\/)modules\/([^/]+)$/.exec(modulePath);
-  return match === null ? modulePath : match[1];
-}
-
-export default { dirOf, headSegments, areaOf, moduleOf, moduleKey };
+export default { dirOf, headSegments, areaOf, moduleOf };

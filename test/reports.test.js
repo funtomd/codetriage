@@ -85,7 +85,7 @@ test('a range without a metric is refused instead of guessing which field it mea
   assert.match(refusal({ report: 'files', in_cycle: 'yes' }), /in_cycle must be true or false/);
 });
 
-test('group folds src/modules/<name> to its name, the same fold the graph page draws', () => {
+test('group folds a module to its three-segment path, the same fold the graph page draws', () => {
   const edges = [
     ['src/modules/kanji/a.ts', 'src/modules/kanji/b.ts'],
     ['src/modules/kanji/b.ts', 'src/core/util.ts'],
@@ -100,15 +100,36 @@ test('group folds src/modules/<name> to its name, the same fold the graph page d
   const page = pageFold(slice);
 
   const modules = payloadOf({ report: 'group', by: 'module' }, slice);
-  assert.deepEqual(modules.groups.map((group) => group.key).sort(), ['kanji', 'src/core']);
+  assert.deepEqual(modules.groups.map((group) => group.key).sort(), ['src/core', 'src/modules/kanji']);
   for (const group of modules.groups) {
-    const member = group.key === 'kanji' ? 'src/modules/kanji/a.ts' : 'src/core/util.ts';
-    assert.equal(page.module(member), group.key === 'kanji' ? 'src/modules/kanji' : group.key, 'the page folds the same file to the same module');
+    const member = group.key === 'src/modules/kanji' ? 'src/modules/kanji/a.ts' : 'src/core/util.ts';
+    assert.equal(page.module(member), group.key, 'the page folds the same file to the same module');
   }
 
   const areas = payloadOf({ report: 'group', by: 'area' }, slice);
   assert.deepEqual(areas.groups.map((group) => group.key).sort(), ['src/core', 'src/modules']);
   assert.equal(page.area('src/modules/kanji/a.ts'), areas.groups.find((group) => group.key === 'src/modules').key);
+});
+
+// Two folders called `modules/foo` under different parents are two modules: a monorepo's
+// apps/modules/<x> and libs/modules/<x> must not collapse into one group.
+test('two same-named modules folders stay two groups', () => {
+  const slice = {
+    schema: 'metrics/v1',
+    files: filesOf('src/modules/foo/d.ts', 'lib/modules/foo/e.ts'),
+    edges: [],
+    cycles: [],
+    clones: [],
+  };
+  slice.files[0].rloc = 0;
+  slice.files[1].rloc = 3;
+
+  const modules = payloadOf({ report: 'group', by: 'module', metric: 'files' }, slice);
+  assert.deepEqual(modules.groups.map((group) => [group.key, group.files, group.rloc]), [
+    ['lib/modules/foo', 1, 3],
+    ['src/modules/foo', 1, 0],
+  ]);
+  assert.equal(modules.total, 2, 'the total counts both modules');
 });
 
 test('a group sums what it measured, counts its files, and sorts by the requested metric', () => {
