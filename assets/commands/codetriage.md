@@ -19,8 +19,17 @@ With no path, call `report: "summary"`, then `report: "files"` with `n: 10`, and
 `report: "cycles"` on your own whenever the question is about the dependency graph, a tangle or
 what imports what.
 
+When the question is what is duplicated, call `report: "duplicates"`, with `path` set to that
+prefix when the question names an area (`duplicates` keeps a pair when either file of it is under
+the prefix). It returns every clone pair with both paths and their line ranges, plus lines and
+tokens, never only
+a count: quote the pairs — file, line range, lines and tokens — not just how many there are.
+
 When `$ARGUMENTS` is the name of a report rather than a path — `all`, `cycles`, `duplicates`,
-`summary`, `files` — call exactly that report over the whole repository, with no `path`. `all` is
+`summary`, `files` — call exactly that report over the whole repository, with no `path`, except
+`duplicates`: naming it still means the duplicates report, but call it with `path` set to the area
+the person named, and when the whole repository is genuinely wanted, say the answer is about 400 KB
+and quote the pairs selectively instead of dumping them. `all` is
 every row `metrics.ndjson` writes and reaches ~675 KB on a three-thousand-file repository: never paste
 the rows into the chat, report how many came back and point at `codetriage slice`, which writes the
 same rows to `metrics.ndjson` for the person to process.

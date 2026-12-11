@@ -18,8 +18,9 @@ Call the tool; never guess at numbers.
    short list is truncated, not complete.
 2. Otherwise call `report: "summary"` first, then `report: "files"` with `n: 10`.
 3. `report: "cycles"` answers with each group's members, edges, cuts and external importer
-   counts, and `report: "duplicates"` when the request is about those; `path` narrows
-   `report: "files"` to a prefix.
+   counts, and `report: "duplicates"` answers every clone pair with both paths and their line
+   ranges, never only a count; `path` narrows `duplicates` to a subtree and `report: "files"`
+   to a prefix.
 4. Present what the tool returned — paths, scores, ranks and clone pairs — exactly as given.
    Never invent a number, a rank or a file name, and never round a score to make a story.
 5. A field is `null` when its analyzer is absent: say so, and do not read `null` as zero.
