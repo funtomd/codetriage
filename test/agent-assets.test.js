@@ -1,5 +1,5 @@
-// The skill and the opencode command are installed in the same step as the MCP entry: one skill
-// per selected agent, one command file for opencode only, created when absent, byte-identical on
+// The skill and the opencode commands are installed in the same step as the MCP entry: one skill
+// per selected agent, two command files for opencode only, created when absent, byte-identical on
 // a second run, reported and left alone when a person's file differs. The fake home is an
 // in-memory map, so nothing here touches a real configuration.
 
@@ -13,6 +13,7 @@ import { makeMemoryRuntime } from './fixtures/fake-runtime.js';
 const HOME = 'C:/home';
 const SKILL = `${HOME}/.config/opencode/skills/codetriage/SKILL.md`;
 const COMMAND = `${HOME}/.config/opencode/commands/codetriage.md`;
+const REFRESH = `${HOME}/.config/opencode/commands/codetriage-refresh.md`;
 const CLAUDE_SKILL = `${HOME}/.claude/skills/codetriage/SKILL.md`;
 const CODEX_SKILL = `${HOME}/.codex/skills/codetriage/SKILL.md`;
 
@@ -37,13 +38,17 @@ test('the skill lands for every selected agent, the command only for opencode', 
   assert.equal(runtime.files.get(CLAUDE_SKILL), shipped('skills/codetriage/SKILL.md'));
   assert.equal(runtime.files.get(CODEX_SKILL), shipped('skills/codetriage/SKILL.md'));
   assert.equal(runtime.files.get(COMMAND), shipped('commands/codetriage.md'));
+  assert.equal(runtime.files.get(REFRESH), shipped('commands/codetriage-refresh.md'));
 
   assert.ok(!runtime.files.has(`${HOME}/.claude/commands/codetriage.md`), 'claude gets no command file');
+  assert.ok(!runtime.files.has(`${HOME}/.claude/commands/codetriage-refresh.md`), 'claude gets no refresh command');
   assert.ok(!runtime.files.has(`${HOME}/.codex/commands/codetriage.md`), 'codex gets no command file');
+  assert.ok(!runtime.files.has(`${HOME}/.codex/commands/codetriage-refresh.md`), 'codex gets no refresh command');
 
-  assert.deepEqual(result.assets.filter((entry) => entry.action === 'installed').map((entry) => entry.kind), ['skill', 'command', 'skill', 'skill']);
+  assert.deepEqual(result.assets.filter((entry) => entry.action === 'installed').map((entry) => entry.kind), ['skill', 'command', 'refresh', 'skill', 'skill']);
   assert.match(stdout.text, /opencode — skill codetriage installed: .*skills[\\/]codetriage[\\/]SKILL\.md/);
   assert.match(stdout.text, /opencode — command \/codetriage installed: .*commands[\\/]codetriage\.md/);
+  assert.match(stdout.text, /opencode — command \/codetriage-refresh installed: .*commands[\\/]codetriage-refresh\.md/);
   assert.match(stdout.text, /Claude Code — skill codetriage installed/);
   assert.match(stdout.text, /Codex — skill codetriage installed/);
 });
@@ -109,6 +114,29 @@ test('the shipped command routes by argument shape and names the graph sources',
   }
 });
 
+test('the shipped refresh command names both routes in order and refuses invented numbers', () => {
+  const flat = shipped('commands/codetriage-refresh.md').replace(/\s+/g, ' ').trim();
+
+  assert.ok(
+    flat.includes(
+      'call the `codetriage` MCP tool with `fresh: true` and any `report` (`summary` is the cheapest)',
+    ),
+    'fresh answers in the chat are `fresh: true` on any report, summary the cheapest',
+  );
+  assert.ok(
+    flat.includes('run `npx -y @funtomd/codetriage slice` in the working directory'),
+    'the files on disk come from `slice` in the working directory',
+  );
+  assert.ok(
+    flat.includes('When both are wanted, do them in that order: fresh answers first, then the files.'),
+    'the two are wanted in that order',
+  );
+  assert.ok(
+    flat.includes('Never invent a number, and never read a `null` field as zero.'),
+    'the command forbids an invented number and a null read as zero',
+  );
+});
+
 test('the shipped skill says duplicates answers pairs, not a count', () => {
   const skill = shipped('skills/codetriage/SKILL.md');
   const flat = skill.replace(/\s+/g, ' ').trim();
@@ -135,7 +163,8 @@ test('a second run writes no byte and says the files are already ours', async ()
 
   const { result, stdout } = await install(runtime);
   assert.equal(runtime.writes, after, 'nothing was written the second time');
-  assert.deepEqual(result.assets.map((entry) => entry.action), ['already', 'already', 'already', 'already']);
+  assert.deepEqual(result.assets.map((entry) => entry.action), ['already', 'already', 'already', 'already', 'already']);
+  assert.match(stdout.text, /command \/codetriage-refresh already installed; nothing written/);
   assert.match(stdout.text, /skill codetriage already installed; nothing written/);
 });
 
@@ -150,12 +179,34 @@ test('a file a person wrote is reported and left alone', async () => {
   assert.equal(runtime.files.get(COMMAND), shipped('commands/codetriage.md'), 'the other files are still installed');
 });
 
+test('the refresh command is a second opencode file, labelled /codetriage-refresh', async () => {
+  const runtime = makeMemoryRuntime();
+  const { result } = await install(runtime);
+
+  const refresh = result.assets.find((entry) => entry.kind === 'refresh');
+  assert.equal(refresh.agent, 'opencode');
+  assert.equal(refresh.label, 'command /codetriage-refresh');
+  assert.notEqual(runtime.files.get(REFRESH), runtime.files.get(COMMAND), 'the two commands are separate files');
+});
+
+test("a person's own refresh command is reported and left alone", async () => {
+  const runtime = makeMemoryRuntime({ files: new Map([[REFRESH, 'my own refresh\n']]) });
+  const { result, stdout } = await install(runtime);
+
+  const refresh = result.assets.find((entry) => entry.kind === 'refresh' && entry.agent === 'opencode');
+  assert.equal(refresh.action, 'skipped');
+  assert.equal(runtime.files.get(REFRESH), 'my own refresh\n', 'the file is not overwritten');
+  assert.match(stdout.text, /opencode — command \/codetriage-refresh left alone: .*differs/);
+  assert.equal(runtime.files.get(COMMAND), shipped('commands/codetriage.md'), 'the other command is still installed');
+});
+
 test('only the selected agents get a skill, and unselected roots stay empty', async () => {
   const runtime = makeMemoryRuntime();
   const { result } = await install(runtime, { agents: ['codex'] });
   assert.ok(runtime.files.has(CODEX_SKILL), 'the selected agent got its skill');
   assert.ok(!runtime.files.has(SKILL), 'an unselected opencode root stays empty');
   assert.ok(!runtime.files.has(COMMAND));
+  assert.ok(!runtime.files.has(REFRESH));
   assert.ok(!runtime.files.has(CLAUDE_SKILL));
   assert.deepEqual(result.assets.map((entry) => entry.agent), ['codex']);
 });

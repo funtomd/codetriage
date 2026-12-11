@@ -315,12 +315,13 @@ function row(result) {
 }
 
 // What an agent picks the tool up from beside the server entry: one skill per agent, plus the
-// slash command only opencode discovers (`~/.config/opencode/commands/<name>.md`). Claude Code
+// slash commands only opencode discovers (`~/.config/opencode/commands/<name>.md`). Claude Code
 // and Codex read the skill and have no command directory on this version, so nothing is written
 // there. The text is bundled with the package, and read only when the step actually runs.
 const BUNDLED = Object.freeze({
   skill: fileURLToPath(new URL('../assets/skills/codetriage/SKILL.md', import.meta.url)),
   command: fileURLToPath(new URL('../assets/commands/codetriage.md', import.meta.url)),
+  refresh: fileURLToPath(new URL('../assets/commands/codetriage-refresh.md', import.meta.url)),
 });
 
 const bundledText = (kind) => readFileSync(BUNDLED[kind], 'utf8');
@@ -385,6 +386,11 @@ export function assetTargets(runtime, agent, home, env = {}) {
   const targets = [{ kind: 'skill', label: `skill ${SERVER_NAME}`, path: runtime.join(root, 'skills', SERVER_NAME, 'SKILL.md') }];
   if (agent.id === 'opencode') {
     targets.push({ kind: 'command', label: `command /${SERVER_NAME}`, path: runtime.join(root, 'commands', `${SERVER_NAME}.md`) });
+    targets.push({
+      kind: 'refresh',
+      label: `command /${SERVER_NAME}-refresh`,
+      path: runtime.join(root, 'commands', `${SERVER_NAME}-refresh.md`),
+    });
   }
   return targets;
 }
@@ -521,7 +527,7 @@ export async function installIntegrations({ runtime, env = {}, stdout, stderr = 
     }
   }
 
-  const text = { skill: bundledText('skill'), command: bundledText('command') };
+  const text = { skill: bundledText('skill'), command: bundledText('command'), refresh: bundledText('refresh') };
   const results = registerAgents(runtime, { home: resolvedHome, detected, selection, env });
   if (selection !== null && results.length === 0) {
     write(selection.length === 0 ? 'nothing selected — no agent configuration was written' : 'no selected agent is installed on this machine — nothing was written');

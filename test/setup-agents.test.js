@@ -75,13 +75,14 @@ test('a run with no TTY keeps the bytes it printed before the question existed',
   assert.deepEqual(assets, [
     'opencode — skill codetriage',
     'opencode — command /codetriage',
+    'opencode — command /codetriage-refresh',
     'Claude Code — skill codetriage',
     'Codex — skill codetriage',
   ]);
 
   assert.match(stderr.text, /no question \(stdin is not a TTY\) — every agent found is selected/);
   assert.equal(result.results.length, 3);
-  assert.equal(result.assets.length, 4);
+  assert.equal(result.assets.length, 5);
 });
 
 test('CODETRIAGE_YES answers the agent question with every agent found', async () => {

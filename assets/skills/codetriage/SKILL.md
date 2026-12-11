@@ -24,3 +24,11 @@ Call the tool; never guess at numbers.
 4. Present what the tool returned — paths, scores, ranks and clone pairs — exactly as given.
    Never invent a number, a rank or a file name, and never round a score to make a story.
 5. A field is `null` when its analyzer is absent: say so, and do not read `null` as zero.
+
+## Staleness
+
+The slice is built on the first call and cached for the server process, so editing files leaves
+the tool answering the old numbers. `fresh: true` on any call re-runs the analysis and marks the
+answer `fresh: true`. `codetriage slice` writes the same rows to `./.codetriage` as
+`metrics.ndjson`, `triage.html` and `report.md`. The two are independent: neither refreshes the
+other.
