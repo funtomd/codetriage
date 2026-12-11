@@ -55,9 +55,9 @@ nothing to stdout, so it pipes; warnings and one summary line go to stderr:
 1411 files, 4 cycles, 925 clone pairs written to . in 6988 ms
 ```
 
-A slice of a large repository takes a minute or more, so on a terminal each stage is announced on
-stderr as it starts — `codetriage: walking the tree … 0s`, `codetriage: 44120 files to analyze … 1s`,
-`codetriage: jscpd … 3s` — and a piped run stays silent until the warnings and the summary.
+A slice of a large repository takes a minute or more, so on a terminal a spinner names the stage it
+is on and counts the seconds — `| codetriage: dependency-cruiser 12.4s` — and a piped or redirected
+run stays silent until the warnings and the summary.
 
 ## Agent usage (MCP)
 
