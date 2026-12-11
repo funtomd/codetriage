@@ -1,6 +1,6 @@
 // The slice command: a thin shell over the library. It assembles one slice, writes
-// metrics.ndjson and triage.html into --out (created when missing), prints the
-// warnings and a summary to stderr, and writes nothing to stdout. A degraded import
+// metrics.ndjson, triage.html and graph.html into --out (created when missing), prints
+// the warnings and a summary to stderr, and writes nothing to stdout. A degraded import
 // graph (a graph producer that is not healthy for a language present) does not look
 // clean: the command still writes the artifacts but exits non-zero unless
 // --allow-degraded is passed. On a terminal a preloader spins while the slice runs and
@@ -12,6 +12,7 @@ import { slice as coreSlice } from '../core/slice.js';
 import { builtinAnalyzers } from '../adapters/index.js';
 import { toNdjson } from '../core/serialise.js';
 import { render } from '../consumers/html.js';
+import { render as renderGraph } from '../consumers/graph-html.js';
 import { offerSetup } from '../installer.js';
 import { startSpinner } from '../spinner.js';
 
@@ -44,6 +45,7 @@ export async function run(options) {
     runtime.mkdirp(out);
     runtime.writeText(runtime.join(out, 'metrics.ndjson'), toNdjson(assembled));
     runtime.writeText(runtime.join(out, 'triage.html'), render(assembled));
+    runtime.writeText(runtime.join(out, 'graph.html'), renderGraph(assembled));
   } finally {
     await spinner.stop();
   }

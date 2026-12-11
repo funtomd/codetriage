@@ -13,6 +13,7 @@ import lines from '../src/adapters/lines/index.js';
 import cycles from '../src/adapters/cycles/index.js';
 import { toNdjson } from '../src/core/serialise.js';
 import { render } from '../src/consumers/html.js';
+import { render as renderGraph } from '../src/consumers/graph-html.js';
 
 const CONTENT = {
   'a.ts': 'export const a = 1;\nexport const a2 = 2;\n',
@@ -45,6 +46,7 @@ test('two runs in two different directories are byte-identical', async () => {
 
     assert.equal(toNdjson(a), toNdjson(b), 'metrics.ndjson is identical');
     assert.equal(render(a), render(b), 'triage.html is identical');
+    assert.equal(renderGraph(a), renderGraph(b), 'graph.html is identical');
   } finally {
     rmSync(dirA, { recursive: true, force: true });
     rmSync(dirB, { recursive: true, force: true });

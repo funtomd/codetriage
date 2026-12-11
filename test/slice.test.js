@@ -58,10 +58,18 @@ test('the library output equals metrics.ndjson the command writes, and the targe
     assert.equal(code, 0);
     assert.ok(existsSync(path.join(out, 'metrics.ndjson')));
     assert.ok(existsSync(path.join(out, 'triage.html')));
+    assert.ok(existsSync(path.join(out, 'graph.html')), 'the graph page is written beside the other two');
 
     const written = readFileSync(path.join(out, 'metrics.ndjson'), 'utf8');
     const library = await slice(dir, {});
     assert.equal(written, toNdjson(library), 'the file equals the library serialisation');
+
+    const page = readFileSync(path.join(out, 'graph.html'), 'utf8');
+    const block = page.match(/<script type="application\/json" id="data">([\s\S]*?)<\/script>/);
+    assert.ok(block, 'the graph page embeds its data');
+    const data = JSON.parse(block[1]);
+    assert.equal(data.files.length, library.files.length, 'every file is a node');
+    assert.equal(data.edges.length, library.edges.length, 'every edge is drawn');
 
     const after = readdirSync(dir, { recursive: true }).sort();
     assert.deepEqual(after, before, 'the target repository gained no file');

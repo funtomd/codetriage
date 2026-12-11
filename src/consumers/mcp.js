@@ -4,6 +4,7 @@
 // is still served.
 
 import pkg from '../../package.json' with { type: 'json' };
+import { externalImporterCounts } from '../core/graph.js';
 import { rank } from '../core/rank.js';
 import { recordOf } from '../core/serialise.js';
 
@@ -363,17 +364,9 @@ function cyclesPayload(slice) {
   const edges = sliceEdges(slice);
   const groups = (slice.cycles ?? []).map((cycle) => {
     const members = [...cycle.members];
-    const memberSet = new Set(members);
     // A barrel pulled by forty modules must not be merged into its own cycle, so the
     // count of importers outside the group travels with every member.
-    const externalImporters = {};
-    for (const member of members) externalImporters[member] = 0;
-    for (const edge of edges) {
-      if (!Array.isArray(edge) || edge.length < 2) continue;
-      const [from, to] = edge;
-      if (memberSet.has(from) || !memberSet.has(to)) continue;
-      externalImporters[to] += 1;
-    }
+    const externalImporters = externalImporterCounts(members, edges);
     const payload = {
       id: cycle.id ?? null,
       kind: cycle.kind,

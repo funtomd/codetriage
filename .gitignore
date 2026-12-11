@@ -10,6 +10,7 @@ out/
 # codetriage artifacts (regenerate, do not commit; commit snapshots explicitly under snapshots/)
 metrics.ndjson
 triage.html
+graph.html
 triage-*.html
 *.cc.json.gz
 
