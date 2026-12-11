@@ -187,7 +187,8 @@ straight there.
 
 ### The tool surface
 
-One tool, one required argument `report`:
+One tool, one required argument `report`, and one optional argument for all of them, `fresh`
+(`true` re-runs the analysis before answering):
 
 | `report` | Returns |
 |---|---|
@@ -205,8 +206,11 @@ Arguments the chosen report does not read (`metric` on `summary`, `min` on `prob
 are refused, not ignored. There is no query language and no arbitrary SQL: every answer is bounded by `n`
 and by the rows of the slice.
 
-A server computes its slice once per session. After editing files, `file` keeps returning the old
-numbers: run `codetriage slice` for before/after, or restart the server.
+A server computes its slice once per process and never re-reads it, so after editing files `file`
+answers with the old numbers until you pass `fresh: true` on any call: the analysis runs again over
+the server's root and the answer — marked `fresh: true` — comes from the new rows, while a cached
+answer carries no such key. A rebuild that fails answers the usual analysis error and leaves the
+previous slice in place, so the server keeps answering.
 
 ## Output: `metrics/v1`
 

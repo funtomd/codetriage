@@ -60,6 +60,8 @@ const TOOLS = [
       'the pointed lists (`kind` unmeasured, long_method, duplicate_hotspot, cycle_member, n up to 200), each answering',
       'the true `total` with the list truncated to n. Every answer is bounded by n — at most 200 for group and problems,',
       '1000 for files — and by the rows of the slice: there is no query language and no arbitrary SQL.',
+      'Pass `fresh: true` on any call when the repository changed since the session started: the analysis runs again',
+      'and the answer comes from the new rows; the slice is otherwise built once per server process and never re-read.',
     ].join(' '),
     inputSchema: {
       type: 'object',
@@ -73,6 +75,7 @@ const TOOLS = [
         in_cycle: { type: 'boolean' },
         by: { type: 'string', enum: GROUP_BY },
         kind: { type: 'string', enum: PROBLEM_KINDS },
+        fresh: { type: 'boolean' },
       },
       required: ['report'],
       additionalProperties: false,
@@ -124,6 +127,19 @@ function wantsSlice(line) {
   try {
     const message = JSON.parse(line);
     return message !== null && typeof message === 'object' && message.method === 'tools/call';
+  } catch {
+    return false;
+  }
+}
+
+// The third question the lazy path asks of a raw line before it has a slice: does this
+// call ask for the analysis to run again?
+function wantsFresh(line) {
+  try {
+    const message = JSON.parse(line);
+    if (message === null || typeof message !== 'object' || message.method !== 'tools/call') return false;
+    const args = message.params?.arguments;
+    return args !== null && typeof args === 'object' && args.fresh === true;
   } catch {
     return false;
   }
@@ -669,6 +685,9 @@ function report(slice, args, runtime) {
   if (typeof name !== 'string' || !REPORTS.includes(name)) {
     throw invalidParams(`unknown report: ${typeof name === 'string' ? name : '(missing)'}; ${VALID_REPORTS}`);
   }
+  // `fresh` is not a report's argument but every report's: it asks the server to rebuild
+  // the slice before answering, and is read by serve() before the slice is chosen.
+  if (args.fresh !== undefined && typeof args.fresh !== 'boolean') throw invalidParams('fresh must be true or false');
   // An argument that the chosen report does not read is refused, so an agent learns the
   // surface instead of silently losing the parameter it meant to use.
   if (name !== 'files' && name !== 'group' && name !== 'problems' && args.n !== undefined) {
@@ -706,7 +725,9 @@ function report(slice, args, runtime) {
   return { report: name, ...projectSummary(slice, args, runtime) };
 }
 
-function toolCall(slice, id, params, runtime) {
+// `fresh` says this answer came from a slice this call rebuilt: the key is present only
+// then, so a caller can tell a recomputed number from a cached one.
+function toolCall(slice, id, params, runtime, fresh = false) {
   if (params === null || typeof params !== 'object') throw invalidParams('params must be an object');
   const name = params.name;
   if (typeof name !== 'string') throw invalidParams('a tool call needs a tool name');
@@ -716,12 +737,15 @@ function toolCall(slice, id, params, runtime) {
   if (name !== 'codetriage') throw Object.assign(new Error(`unknown tool: ${name}`), { rpcCode: -32601 });
 
   const payload = report(slice, args, runtime);
+  if (fresh) payload.fresh = true;
   return resultFrame(id, { content: [{ type: 'text', text: JSON.stringify(payload) }], isError: false });
 }
 
 // Answer one line. Returns a response object, or null when the line needs no answer
-// (a notification, or a request without an id).
-export function handleLine(slice, line, runtime) {
+// (a notification, or a request without an id). `options.fresh` marks an answer that came
+// from a slice rebuilt for this call; only serve() knows that, and it is the only caller
+// that passes it.
+export function handleLine(slice, line, runtime, options = {}) {
   let message;
   try {
     message = JSON.parse(line);
@@ -745,7 +769,7 @@ export function handleLine(slice, line, runtime) {
     }
     if (method === 'ping') return resultFrame(id, {});
     if (method === 'tools/list') return resultFrame(id, { tools: TOOLS });
-    if (method === 'tools/call') return toolCall(slice, id, message.params, runtime);
+    if (method === 'tools/call') return toolCall(slice, id, message.params, runtime, options.fresh === true);
     return errorFrame(id, -32601, `unknown method: ${method}`);
   } catch (error) {
     if (error && error.rpcCode) return errorFrame(id, error.rpcCode, error.message, error.data);
@@ -756,8 +780,9 @@ export function handleLine(slice, line, runtime) {
 // Wire a slice — or a promise-returning loader for one — to a pair of line streams.
 // Resolves when input ends. A loader is what keeps the handshake free: initialize and
 // tools/list are answered without it, and only the first tools/call awaits it, once,
-// because the loader is memoized here for every later call. It is not preloaded: the
-// analysis is synchronous child-process work that freezes the loop for its whole run, so a
+// because the loader is memoized here for every later call — except a call that passes
+// `fresh: true`, which discards the memo and runs the analysis again. It is not preloaded:
+// the analysis is synchronous child-process work that freezes the loop for its whole run, so a
 // start after the handshake would still swallow the frames a client sends next.
 //
 // `onFirstAnswer` is the hook for that other synchronous work — the install offer and its
@@ -771,6 +796,13 @@ export function serve(source, { input, output, onFirstAnswer, runtime }) {
     pending ??= Promise.resolve().then(source);
     return pending;
   };
+  // A rebuild runs the analysis again and replaces the cache only when it succeeded: a
+  // refresh that throws leaves the slice built before it in place, so the next call still
+  // has something to answer from instead of a server that can only fail.
+  const rebuild = () => Promise.resolve().then(source).then((slice) => {
+    pending = Promise.resolve(slice);
+    return slice;
+  });
   let buffer = '';
   return new Promise((resolve) => {
     let tail = Promise.resolve();
@@ -800,8 +832,11 @@ export function serve(source, { input, output, onFirstAnswer, runtime }) {
         write(handleLine(null, line, runtime), method);
         return;
       }
+      // A call that asks for fresh numbers discards the cache and runs the analysis again;
+      // every other call reads the slice built for it, once per process.
+      const rebuilt = wantsFresh(line);
       try {
-        write(handleLine(await loadSlice(), line, runtime), method);
+        write(handleLine(rebuilt ? await rebuild() : await loadSlice(), line, runtime, { fresh: rebuilt }), method);
       } catch (error) {
         // The server stays alive: the failure is this call's answer, not the stream's end.
         write(errorFrame(idOf(line), -32603, `the analysis failed: ${error?.message ?? String(error)}`), method);
