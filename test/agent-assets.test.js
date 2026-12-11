@@ -93,11 +93,13 @@ test('the shipped command routes by argument shape and names the graph sources',
     'a graph question routes to cycles',
   );
   assert.ok(
-    flat.includes('Edges and cuts come from `report: "cycles"` and `report: "deps"` only.'),
-    'the sources clause names cycles and deps',
+    flat.includes(
+      'Cuts come only from `report: "cycles"` and `report: "deps"`, and those two also carry the full edge list of a cycle. `report: "file"` carries the file\'s `imports`/`importedBy` — capped, with the true totals — and its cycle as `{kind, members}`: no cuts. `report: "all"` is every row as `metrics.ndjson` writes it: no edges, no score.',
+    ),
+    'the sources clause names where cuts and full cycle edges come from, and what file and all carry',
   );
   assert.ok(
-    !flat.toLowerCase().includes('edges and cuts come from `report: "cycles"`, `report: "deps"` and `report: "file"`'),
+    !/cuts[^.]{0,80}`report: "file"`/i.test(flat),
     'report file is not claimed as a source of cuts',
   );
 

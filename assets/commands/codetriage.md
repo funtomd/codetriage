@@ -16,9 +16,10 @@ With no path, call `report: "summary"`, then `report: "files"` with `n: 10`, and
 `report: "cycles"` on your own whenever the question is about the dependency graph, a tangle or
 what imports what.
 
-Edges and cuts come from `report: "cycles"` and `report: "deps"` only. `report: "file"` carries the
-file's `imports`/`importedBy` and its cycle as `{kind, members}` — no cuts. `report: "all"` is every
-row as `metrics.ndjson` writes it: no edges, no score.
+Cuts come only from `report: "cycles"` and `report: "deps"`, and those two also carry the full edge
+list of a cycle. `report: "file"` carries the file's `imports`/`importedBy` — capped, with the true
+totals — and its cycle as `{kind, members}`: no cuts. `report: "all"` is every row as
+`metrics.ndjson` writes it: no edges, no score.
 
 Present the numbers the tool returned — paths, scores, ranks, clone pairs — exactly as given.
 Never invent a number and never round one to make a point. A field is `null` when its analyzer is
