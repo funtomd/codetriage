@@ -118,6 +118,26 @@ installed before that record existed, is left alone and reported, and nothing is
 The handshake answers immediately; the analysis runs once, on the first `tools/call`, over the
 directory the agent runs in. The server speaks MCP `2025-06-18` (`2026-07-28` if the client asks).
 
+### Commands in the chat
+
+A sentence has to match the skill's description before the tool is called at all, and sometimes that is
+slower than typing the command that already knows which report it wants:
+
+| In the chat | What runs |
+|---|---|
+| `/codetriage` | `summary`, then `files` with `n: 10`, over the directory the agent is in |
+| `/codetriage src/api/users.ts` | `file` and `deps` for that file: its record and score, its imports and importers, the cycle it sits in and the cuts that break it |
+| `/codetriage src/modules` | `files` and `summary` narrowed to that prefix |
+
+Everything typed after the command reaches it as `$ARGUMENTS`, so a bare path and a question
+(`/codetriage what should I fix first`) both work. The command belongs to opencode
+(`~/.config/opencode/commands/codetriage.md`, written by `setup`); Claude Code and Codex get the skill
+and no command file, so there you name the tool — "use codetriage" — or just ask the question.
+
+It is not a second tool: the command calls the same MCP server with the same `report` values, so the
+answers, the limits and the per-session cache are the ones in "The tool surface" below. For a run
+outside the chat — in a terminal, in CI, in a diff — it is still `codetriage slice`.
+
 ### What to ask
 
 The skill maps plain requests to tool calls, so no special syntax is needed:
@@ -141,8 +161,8 @@ repository root, or an absolute path inside it — Windows or POSIX, with `\` or
 `~`, a trailing `/` — and the root itself, `''` or `.` mean the whole repository; a path outside the root
 is refused with the root named in the message.
 
-If an agent ignores the tool, say "use the codetriage tool" once; in opencode `/codetriage what should
-I fix first` does the same.
+If an agent ignores the tool, say "use the codetriage tool" once; in opencode `/codetriage` goes
+straight there.
 
 ### The tool surface
 
