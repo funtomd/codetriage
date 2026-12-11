@@ -210,7 +210,7 @@ Weighted mean of six normalised terms, each capped at 1:
 | 5 | `logic_complexity` | cognitive complexity / 50 |
 | 2 | `long_method` | functions over 10 NLOC / 5 |
 
-`score = ╬г weight ┬╖ term / ╬г weight`, so weights need not sum to anything. The defaults put 85 of 100 on
+`score = Σ weight · term / Σ weight`, so weights need not sum to anything. The defaults put 85 of 100 on
 size, duplication and cycles, and treat complexity as a refinement. Ties break on `in_cycle`, then
 `rloc`, then path. Weights are configurable; the divisors are fixed.
 
