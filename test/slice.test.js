@@ -6,7 +6,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -257,6 +257,37 @@ test('an explicit --out still wins over ./.codetriage', async () => {
     assert.ok(existsSync(path.join(out, 'metrics.ndjson')), 'the named directory is used');
     assert.ok(!existsSync(path.join(cwd, '.codetriage')), 'the default directory is not created beside it');
     assert.ok(stderr.text.includes(`written to ${out}`), 'the summary names the directory it used');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+// An agent runs slice itself, inside someone's repository: the artifacts directory ignores
+// itself, so a fresh `.codetriage/` never appears in their `git status` and their own
+// .gitignore is not edited. Written once, when absent, and counted in no summary.
+test('the artifacts directory ignores itself, and a .gitignore already there is left alone', async () => {
+  const dir = project({ 'src/a.ts': 'const a = 1;\n' });
+  const cwd = mkdtempSync(path.join(tmpdir(), 'ct-cwd-'));
+  const stderr = { text: '', write(chunk) { this.text += chunk; } };
+  const run = (options) => sliceCommand({ path: dir, cwd, config: path.join(dir, 'none.json'), analyzers: [lines], stderr, env: { CODETRIAGE_SKIP_SETUP: '1' }, ...options });
+  const out = mkdtempSync(path.join(tmpdir(), 'ct-out-'));
+  try {
+    assert.equal(await run({}), 0);
+    const ignore = path.join(cwd, '.codetriage', '.gitignore');
+    assert.equal(readFileSync(ignore, 'utf8'), '*\n', 'the directory ignores itself with the single line *');
+    assert.ok(stderr.text.includes('1 files, 0 cycles, 0 clone pairs written to .codetriage'), `the summary counts the analysed files, not the ignored file: ${stderr.text}`);
+
+    // A second run must not write it again: a timestamp from 2001 proves nothing touched it.
+    const then = new Date('2001-02-03T04:05:06Z');
+    utimesSync(ignore, then, then);
+    assert.equal(await run({}), 0);
+    assert.equal(statSync(ignore).mtimeMs, then.getTime(), 'a second run leaves the file untouched');
+
+    // A person's own .gitignore is theirs: it is never replaced.
+    writeFileSync(path.join(out, '.gitignore'), 'mine\n');
+    assert.equal(await run({ out }), 0);
+    assert.equal(readFileSync(path.join(out, '.gitignore'), 'utf8'), 'mine\n', 'an existing .gitignore is not overwritten');
   } finally {
     rmSync(cwd, { recursive: true, force: true });
     rmSync(out, { recursive: true, force: true });

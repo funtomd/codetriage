@@ -72,7 +72,9 @@ npx @funtomd/codetriage slice          # slice what you are standing in
 start .codetriage/triage.html          # macOS: open, Linux: xdg-open
 ```
 
-`--out <dir>` names another directory when you want the artifacts somewhere else.
+`--out <dir>` names another directory when you want the artifacts somewhere else. The directory
+ignores itself: the first write leaves a `.gitignore` holding `*`, so a new artifacts folder never
+shows up in `git status`, and a `.gitignore` that is already there is left alone.
 
 - `metrics.ndjson` — the machine artifact: one line per file, schema `metrics/v1`, the same rows the
   MCP tool serves and the same rows a diff compares.
