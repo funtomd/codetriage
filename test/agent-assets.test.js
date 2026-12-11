@@ -67,6 +67,24 @@ test('the skill lands for every selected agent, the command only for opencode', 
   assert.match(stdout.text, /Codex — skill codetriage installed/);
 });
 
+test('the shipped command and skill both route a graph question to cycles and deps', () => {
+  // The tool's own enum, verbatim from src/consumers/mcp.js:25.
+  const reports = ['files', 'file', 'deps', 'cycles', 'duplicates', 'summary', 'all'];
+  const command = shipped('commands/codetriage.md');
+  const skill = shipped('skills/codetriage/SKILL.md');
+
+  for (const [name, text] of [['command', command], ['skill', skill]]) {
+    assert.match(text, /report: "cycles"/, `${name} names report cycles`);
+    assert.match(text, /report: "deps"/, `${name} names report deps`);
+  }
+
+  const named = [...command.matchAll(/report: "([^"]+)"/g)].map((match) => match[1]);
+  assert.ok(named.length > 0, 'the command names a report at all');
+  for (const report of named) {
+    assert.ok(reports.includes(report), `the command names report "${report}", which src/consumers/mcp.js:25 does not define`);
+  }
+});
+
 test('the parent directories are created, including one the agent did not have', async () => {
   const runtime = memoryRuntime();
   await install(runtime);
