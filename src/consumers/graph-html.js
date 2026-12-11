@@ -121,11 +121,8 @@ function payload(slice) {
   return { fields: FIELDS, files, edges, groups, areas, modules, fileArea, fileModule };
 }
 
-export function render(slice) {
+export function render(slice, report = '') {
   const data = payload(slice);
-  const cycles = (slice.cycles ?? []).length;
-  const problem = data.edges.filter((edge) => edge[2] === 1).length;
-  const counts = `${fmtInt(data.files.length)} files · ${fmtInt(data.edges.length)} imports · ${fmtInt(problem)} in a cycle · ${fmtInt(cycles)} cycles`;
   // `<` is escaped so no path or warning can close the block early; JSON.parse
   // reads the escape back unchanged.
   const json = JSON.stringify(data).replace(/</g, '\\u003c');
@@ -135,63 +132,63 @@ export function render(slice) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>codetriage graph</title>
+<title>codetriage</title>
 <style>
-:root{--bg:#0d1117;--panel:#161b22;--line:#2b333d;--fg:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--bad:#f85149;--in:#3fb950;--out:#f0883e}
+:root{--bg:#0f1216;--card:#171c22;--line:#252c35;--fg:#e6e9ee;--mut:#9aa4b2;--red:#e5534b;--amber:#d29922;--green:#3fb950;--blue:#4493f8}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.55 -apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
-header{padding:11px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--panel)}
-h1{font-size:16px;margin:0;font-weight:600;white-space:nowrap}
-.ver{font-size:11px;font-weight:400;color:var(--mut);margin-left:6px;letter-spacing:0}
-.sub{color:var(--mut);font-size:12px}
+header{padding:11px 18px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:var(--card)}
+h1{font-size:17px;margin:0;font-weight:600;white-space:nowrap}
+.ver{font-size:12px;font-weight:400;color:var(--mut);margin-left:6px}
+.sub{color:var(--mut);font-size:13px}
 .tools{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-input[type=search]{background:#0d1117;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:210px;font-size:13px}
-input[type=search]:focus{outline:1px solid var(--acc);border-color:var(--acc)}
-button{background:#21262d;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 11px;font-size:13px;cursor:pointer;white-space:nowrap}
-button:hover{border-color:var(--acc);color:var(--acc)}
-button.on{border-color:var(--bad);color:var(--bad)}
+input[type=search]{background:#0f1216;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 10px;width:210px;font:inherit;font-size:13px}
+input[type=search]:focus{outline:1px solid var(--blue);border-color:var(--blue)}
+button{background:#20262e;border:1px solid var(--line);color:var(--fg);border-radius:7px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--blue);color:var(--blue)}
+button.on{border-color:var(--red);color:var(--red)}
 button[hidden]{display:none}
-button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.levels{display:flex;gap:6px}
+button:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.views{display:flex;gap:6px;flex-wrap:wrap}
 #stage{position:relative;overflow:hidden;cursor:grab}
 #stage.dragging{cursor:grabbing}
 svg{width:100%;height:100%;display:block;touch-action:none}
 #gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #gl[hidden]{display:none}
 .node rect{stroke-width:1.2;transition:opacity .12s}
-.node text{pointer-events:none;font-size:11px;fill:#e6edf3;dominant-baseline:middle;font-weight:500}
-#vp.tiny .node text{display:none}
+.node text{pointer-events:none;font-size:11px;fill:var(--fg);dominant-baseline:middle;font-weight:500}
 .node .t{opacity:0;transition:opacity .12s}
+#vp.tiny .node text{display:none}
 #vp.deep .node .t{opacity:1}
 .node .dot{pointer-events:none}
-.edge{fill:none;stroke:#7d8590;stroke-width:1.1;opacity:.32;transition:opacity .12s,stroke .12s}
+.edge{fill:none;stroke:#7b8694;stroke-width:1.1;opacity:.32;transition:opacity .12s,stroke .12s}
 #vp.bulk .node rect,#vp.bulk .edge{transition:none}
 #vp.bulk .edge{stroke-width:1}
 .edge.back{stroke-dasharray:5 3}
-.edge.bad{stroke:var(--bad);stroke-width:1.7;stroke-dasharray:6 4;opacity:.75}
+.edge.bad{stroke:var(--red);stroke-width:1.7;stroke-dasharray:6 4;opacity:.75}
 .dim{opacity:.05!important}
 .node.on rect{stroke:#fff;stroke-width:2}
 .edge.hot{stroke-width:2.1;opacity:1}
-.edge.hot.out{stroke:var(--in)}
-.edge.hot.in{stroke:var(--out)}
-.edge.hot.bad{stroke:var(--bad);stroke-width:2.4;stroke-dasharray:7 4}
-.hull{fill:rgba(88,166,255,.05);stroke:rgba(88,166,255,.32);stroke-width:1;stroke-dasharray:5 4}
+.edge.hot.out{stroke:var(--green)}
+.edge.hot.in{stroke:var(--amber)}
+.edge.hot.bad{stroke:var(--red);stroke-width:2.4;stroke-dasharray:7 4}
+.hull{fill:rgba(68,147,248,.05);stroke:rgba(68,147,248,.3);stroke-width:1;stroke-dasharray:5 4}
 .hullname{fill:var(--mut);font-size:10.5px;text-anchor:middle}
-.cut{fill:none;stroke:var(--out);stroke-width:1.5;stroke-dasharray:5 3;opacity:.85}
-.cutname{fill:var(--out);font-size:10.5px;text-anchor:middle;dominant-baseline:middle}
-#tip{position:absolute;pointer-events:none;background:#1c2128f2;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;max-width:430px;opacity:0;transition:opacity .1s}
-#tip b{color:var(--acc)}
-#tip .bad{color:var(--bad)}
-aside{position:absolute;top:0;right:0;width:370px;max-width:100%;height:100%;background:var(--panel);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .18s;display:flex;flex-direction:column}
+.cut{fill:none;stroke:var(--amber);stroke-width:1.5;stroke-dasharray:5 3;opacity:.85}
+.cutname{fill:var(--amber);font-size:10.5px;text-anchor:middle;dominant-baseline:middle}
+#tip{position:absolute;pointer-events:none;background:#1b2129f2;border:1px solid var(--line);border-radius:8px;padding:7px 10px;font-size:12px;max-width:430px;opacity:0;transition:opacity .1s}
+#tip b{color:var(--blue)}
+#tip .bad{color:var(--red)}
+aside{position:absolute;top:0;right:0;width:370px;max-width:100%;height:100%;background:var(--card);border-left:1px solid var(--line);transform:translateX(100%);transition:transform .18s;display:flex;flex-direction:column}
 aside.open{transform:none}
 aside .hd{padding:12px 14px;border-bottom:1px solid var(--line)}
 aside .hd .p{color:var(--mut);font-size:11.5px;word-break:break-all;margin-top:3px}
 aside .bd{overflow:auto;padding:10px 14px 20px}
 aside h3{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:16px 0 8px;font-weight:600}
-aside h3 .hint{text-transform:none;letter-spacing:0;font-weight:400;color:#5b6572;font-size:11.5px}
+aside h3 .hint{text-transform:none;letter-spacing:0;font-weight:400;color:#6b7480;font-size:11.5px}
 aside .it{padding:5px 8px;border-radius:6px;cursor:pointer;font-size:12.5px;display:flex;gap:8px;align-items:baseline}
-aside .it:hover{background:#21262d;color:var(--acc)}
+aside .it:hover{background:#20262e;color:var(--blue)}
 aside .it .d{color:var(--mut);font-size:11px;margin-left:auto;white-space:nowrap}
 aside .it.badp{color:#ffb3af}
 aside .nil{color:var(--mut);font-size:12px}
@@ -200,11 +197,21 @@ aside .nil{color:var(--mut);font-size:12px}
 dl{display:grid;grid-template-columns:auto 1fr;gap:.28rem 1rem;margin:.5rem 0 0;font-size:12px}
 dt{color:var(--mut)}
 dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
-.footnote{position:absolute;left:14px;bottom:10px;color:#5b6572;font-size:11px;max-width:calc(100% - 400px);pointer-events:none}
-.legend{position:absolute;left:14px;top:10px;background:#161b22d9;border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:11.5px;color:var(--mut);display:flex;flex-direction:column;gap:4px;pointer-events:none}
+.footnote{position:absolute;left:14px;bottom:10px;color:#6b7480;font-size:11.5px;max-width:calc(100% - 400px);pointer-events:none}
+.legend{position:absolute;left:14px;top:10px;background:#171c22d9;border:1px solid var(--line);border-radius:9px;padding:8px 11px;font-size:11.5px;color:var(--mut);display:flex;flex-direction:column;gap:4px;pointer-events:none}
 .legend i{display:inline-block;width:26px;height:0;border-top:2px solid;margin-right:7px;vertical-align:middle}
 .blank{position:absolute;inset:0;display:grid;place-content:center;gap:.3rem;text-align:center;color:var(--mut);pointer-events:none}
 .blank[hidden]{display:none}
+.report{overflow:auto;padding:22px 26px 60px;background:var(--bg);font-size:14px}
+.report h2{font-size:16px;margin:26px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);font-weight:600}
+.report h2:first-child{margin-top:0}
+.report p{margin:6px 0;color:var(--mut)}
+.report table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px}
+.report th,.report td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
+.report th{color:var(--mut);font-weight:500}
+.report code{background:#20262e;padding:1px 5px;border-radius:4px;font-size:12.5px}
+.report .red{color:var(--red)}
+.report .num{text-align:right;font-variant-numeric:tabular-nums}
 @media (max-width:640px){
   header{padding:9px 12px;gap:8px}
   .tools{width:100%;margin-left:0}
@@ -218,17 +225,20 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 <body>
 <div id="app">
   <header>
-    <h1>codetriage graph<span class="ver">${esc(pkg.version)}</span></h1>
-    <div class="sub">${esc(counts)}</div>
+    <h1>codetriage<span class="ver">${esc(pkg.version)}</span></h1>
+    <div class="sub" id="caption"></div>
     <div class="tools">
       <input id="q" type="search" placeholder="search a path or a name" aria-label="search a path or a name">
-      <div class="levels" role="tablist" aria-label="graph level">
+      <div class="views" role="tablist" aria-label="graph view">
         <button type="button" role="tab" data-view="areas" aria-selected="false">areas</button>
-        <button type="button" role="tab" data-view="modules" aria-selected="false">modules</button>
+        <button type="button" role="tab" data-view="modules" aria-selected="false">module map</button>
+        <button type="button" role="tab" data-view="modfiles" aria-selected="false">all modules</button>
+        <button type="button" role="tab" data-view="tangle" aria-selected="false">tangle</button>
         <button type="button" role="tab" data-view="files" aria-selected="false">files</button>
         <button type="button" role="tab" data-view="cycles" aria-selected="true">cycles</button>
+        <button type="button" role="tab" id="reportTab" aria-selected="false">report</button>
       </div>
-      <button type="button" id="onlyBad" title="keep only the problematic links on screen">tangle</button>
+      <button type="button" id="onlyBad" title="keep only the problematic links on screen">only problematic</button>
       <button type="button" id="back" hidden>&#8592; back</button>
       <button type="button" id="fit">fit</button>
       <button type="button" id="reset">reset</button>
@@ -239,8 +249,8 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     <canvas id="gl" hidden aria-label="Import graph. Click a node for its connections."></canvas>
     <div class="legend">
       <div><i style="border-color:#3fb950"></i>import &#8212; what this node takes</div>
-      <div><i style="border-color:#f0883e"></i>export &#8212; who takes from it</div>
-      <div><i style="border-color:#f85149;border-top-style:dashed"></i>problem edge (in a cycle)</div>
+      <div><i style="border-color:#d29922"></i>export &#8212; who takes from it</div>
+      <div><i style="border-color:#e5534b;border-top-style:dashed"></i>problem link (in a cycle)</div>
     </div>
     <div id="tip"></div>
     <aside id="panel">
@@ -256,8 +266,9 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       </div>
     </aside>
     <div class="footnote" id="note"></div>
-    <div class="blank" id="blank" hidden><strong>No import cycles in this slice</strong><span>The other three levels are still there.</span></div>
+    <div class="blank" id="blank" hidden><strong>No import cycles in this slice</strong><span>The other levels are still there.</span></div>
   </div>
+  <section class="report" id="report" hidden>${report}</section>
 </div>
 <script type="application/json" id="data">${json}</script>
 <script>
@@ -283,6 +294,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   var tip = document.getElementById('tip');
   var panel = document.getElementById('panel');
   var noteEl = document.getElementById('note');
+  var captionEl = document.getElementById('caption');
   var blankEl = document.getElementById('blank');
   var backEl = document.getElementById('back');
   var onlyBadEl = document.getElementById('onlyBad');
@@ -324,6 +336,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   function pathOf(i) { return FILES[i][I.path]; }
   function inCycle(i) { return FILES[i][I.in_cycle] === true; }
   function shortName(t) { return t.length > 26 ? t.slice(0, 12) + '\\u2026' + t.slice(-12) : t; }
+  function headOf(p, n) { var dir = dirOf(p); return dir === '.' ? '.' : dir.split('/').slice(0, n).join('/'); }
 
   // --- the four levels ---------------------------------------------------------
 
@@ -385,11 +398,28 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     return { nodes: nodes, edges: edges, w: width, h: height, mode: 'blocks', route: 'ports' };
   }
 
-  function foldLevel(keys, indexOf) {
+  // The pilot's circular layout, kept for the tangle: one ring, the group's own
+  // imports around it, so a cycle reads as a ring instead of a column of arcs.
+  function circular(nodes, edges) {
+    var n = Math.max(1, nodes.length);
+    var R = Math.max(200, n * 32);
+    var cx = R + 200, cy = R + 120;
+    nodes.forEach(function (node, at) {
+      var angle = 2 * Math.PI * at / n - Math.PI / 2;
+      var w = Math.max(160, Math.min(300, node.label.length * 7 + 30));
+      node.w = w;
+      node.h = 26;
+      node.x = Math.round(cx + R * Math.cos(angle) - w / 2);
+      node.y = Math.round(cy + R * Math.sin(angle) - 13);
+    });
+    return { nodes: nodes, edges: edges, w: cx * 2, h: cy * 2, mode: 'blocks', route: 'ports' };
+  }
+
+  function foldLevel(keys, indexOf, layout) {
     var nodes = keys.map(function (key, at) {
       var parts = key.split('/');
       return {
-        id: at, path: key,
+        id: at, path: key, key: key,
         label: key === '.' ? '(root)' : shortName(parts.length > 2 ? '\\u2026/' + parts.slice(-2).join('/') : key),
         x: 0, y: 0, w: 160, h: 26, color: colorFor(key), cyc: 0, ce: 0, ca: 0, files: 0, depth: 0,
       };
@@ -411,7 +441,89 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       edges.push(pair);
     });
     edges.forEach(function (e) { nodes[e.s].ce += 1; nodes[e.t].ca += 1; });
-    return layered(nodes, edges);
+    return (layout === 'circular' ? circular : layered)(nodes, edges);
+  }
+
+  // A level over a set of files instead of folders: the module files, the tangle, one
+  // module's own files. The edges are the slice's own, kept where both ends are in.
+  function fileSetLevel(ids, layout) {
+    var nodes = ids.map(function (fileId, n) {
+      return {
+        id: n, file: fileId, path: pathOf(fileId), label: shortName(baseOf(pathOf(fileId))),
+        x: 0, y: 0, w: 160, h: 26, color: colorFor(pathOf(fileId)), cyc: inCycle(fileId) ? 1 : 0, ce: 0, ca: 0, files: 1,
+      };
+    });
+    var at = {};
+    ids.forEach(function (fileId, n) { at[fileId] = n; });
+    var edges = [];
+    EDGES.forEach(function (e) {
+      if (e[0] === e[1]) return;
+      if (at[e[0]] === undefined || at[e[1]] === undefined) return;
+      edges.push({ s: at[e[0]], t: at[e[1]], bad: e[2] === 1 ? 1 : 0 });
+    });
+    edges.forEach(function (e) { nodes[e.s].ce += 1; nodes[e.t].ca += 1; });
+    return (layout === 'circular' ? circular : layered)(nodes, edges);
+  }
+
+  // The module layer: <x>/modules/<name> when the repository has one (the pilot's
+  // src/modules), otherwise null and the generic three-segment fold is used.
+  function moduleLayerKeys() {
+    var seen = {};
+    FILES.forEach(function (row) {
+      var key = headOf(row[I.path], 3);
+      if (/\\/modules\\/[^/]+$/.test(key) || /^modules\\/[^/]+$/.test(key)) seen[key] = true;
+    });
+    var keys = Object.keys(seen).sort();
+    return keys.length ? keys : null;
+  }
+
+  function layerIndex(keys) {
+    var at = {}, index = [];
+    keys.forEach(function (key, i) { at[key] = i; });
+    FILES.forEach(function (row, i) { index[i] = at[headOf(row[I.path], 3)]; });
+    return index;
+  }
+
+  function moduleFiles() {
+    var ids = [];
+    FILES.forEach(function (row, at) { if (/\\.module\\.ts$/.test(row[I.path])) ids.push(at); });
+    return ids;
+  }
+
+  function levelOf(name) {
+    if (name === 'areas') return foldLevel(AREAS, FILE_AREA);
+    if (name === 'modules') {
+      var layer = moduleLayerKeys();
+      return layer ? foldLevel(layer, layerIndex(layer)) : foldLevel(MODULES, FILE_MODULE);
+    }
+    if (name === 'modfiles') {
+      var files = moduleFiles();
+      // A repository with no NestJS-style module files gets the module layer instead
+      // of a blank page; the caption says which one is on screen.
+      return files.length ? fileSetLevel(files) : levelOf('modules');
+    }
+    if (name === 'tangle') {
+      var cyclic = moduleFiles().filter(function (id) { return inCycle(id); });
+      if (cyclic.length) return fileSetLevel(cyclic, 'circular');
+      var layer = moduleLayerKeys();
+      var keys = layer || MODULES;
+      var index = layer ? layerIndex(layer) : FILE_MODULE;
+      var inCycleKeys = keys.filter(function (key) {
+        return FILES.some(function (row) { return headOf(row[I.path], 3) === key && row[I.in_cycle] === true; });
+      });
+      if (!inCycleKeys.length) return levelOf('modules');
+      return foldLevel(inCycleKeys, index, 'circular');
+    }
+    if (name === 'files') return filesLevel();
+    return cyclesLevel();
+  }
+
+  // One module opened whole: its own files and the links among them.
+  function moduleOf(key) {
+    var ids = [];
+    FILES.forEach(function (row, at) { if (headOf(row[I.path], 3) === key) ids.push(at); });
+    if (!ids.length) return null;
+    return fileSetLevel(ids);
   }
 
   // The whole repository, as the library has always drawn it: every file in its
@@ -573,13 +685,6 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     nodes.forEach(function (n) { maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); });
     hulls.forEach(function (h) { maxX = Math.max(maxX, h.x + h.r); maxY = Math.max(maxY, h.y + h.r); });
     return { nodes: nodes, edges: edges, cutLinks: cutLinks, cutLabels: cutLabels, hulls: hulls, w: maxX + 20, h: maxY + 20, mode: 'dots', route: 'centers' };
-  }
-
-  function levelOf(name) {
-    if (name === 'areas') return foldLevel(AREAS, FILE_AREA);
-    if (name === 'modules') return foldLevel(MODULES, FILE_MODULE);
-    if (name === 'files') return filesLevel();
-    return cyclesLevel();
   }
 
   // The two-step neighbourhood of one node, both directions, laid out the same way.
@@ -1057,19 +1162,50 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
     edgeEls.forEach(function (p, at) { if (view.edges[at].bad) p.classList.add('hl'); else p.classList.add('dim'); });
   }
 
+  // Each view says what it is and what it holds, in the pilot's own words.
+  function caption() {
+    var nodes = view.nodes.length;
+    var links = view.edges.length;
+    var bad = 0;
+    view.edges.forEach(function (e) { if (e.bad) bad += 1; });
+    var tail = fmtInt(nodes) + (view.mode === 'dots' ? ' files' : ' nodes') + ' \\u00b7 ' + fmtInt(links) + ' links' + (bad ? ' \\u00b7 ' + fmtInt(bad) + ' problematic' : '');
+    if (focus && focus.module) return 'one module whole: its own files and the links among them \\u00b7 ' + tail;
+    if (focus) return 'the neighbourhood of a node at depth 2, imports and importers \\u00b7 ' + tail;
+    if (level === 'cycles') return 'each cycle as its own ring, with the cuts that would break it \\u00b7 ' + fmtInt(GROUPS.length) + ' cycles';
+    if (level === 'areas') return 'the top-level folders; a red dot means the folder holds files in a cycle \\u00b7 ' + tail;
+    if (level === 'modules') return 'one folder per module; a red dashed link means an import between modules closes a cycle \\u00b7 ' + tail;
+    if (level === 'modfiles') return 'the whole module layer; every import between module files, the problematic ones red \\u00b7 ' + tail;
+    if (level === 'tangle') return 'only the modules that sit in a cycle; red dashed is the link that closes it \\u00b7 ' + tail;
+    return 'every import edge in the repository \\u00b7 ' + tail;
+  }
+
   function note() {
     noteEl.textContent = focus
-      ? 'focus: the two-step neighbourhood, in both directions \\u00b7 back returns to the level'
+      ? 'hover a node to light its links \\u00b7 green is import, amber is export \\u00b7 back returns to the view'
       : level === 'cycles'
         ? 'drag to pan, wheel to zoom \\u00b7 a click opens the neighbourhood of a node'
-        : level === 'areas'
-          ? 'areas: the first two folders \\u00b7 a column is one dependency depth; red dashed closes a cycle'
-          : level === 'modules'
-            ? 'modules: src/modules/<name> or the first three folders \\u00b7 red dashed closes a cycle'
-            : 'every import edge \\u00b7 a click opens the neighbourhood of a node';
+        : 'hover a node to light its links and fade the rest \\u00b7 click opens it, red dashed is a link in a cycle';
+    captionEl.textContent = caption();
+  }
+
+  // Back to a base view, or into a drill: the module whole, or the neighbourhood.
+  function enter(built, state) {
+    focus = state;
+    view = built;
+    mount();
+    backEl.hidden = false;
+    blankEl.hidden = true;
+    fit();
+    note();
+    if (built.rootId !== undefined) select(built.rootId, false);
   }
 
   function show(name) {
+    if (reportEl && !reportEl.hidden) {
+      reportEl.hidden = true;
+      stage.hidden = false;
+      reportTab.setAttribute('aria-selected', 'false');
+    }
     level = name;
     focus = null;
     selected = null;
@@ -1088,20 +1224,15 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
   }
 
   function choose(n) {
-    if (!focus) {
-      var built = focusOf(view, n.id);
-      if (built) {
-        focus = { level: level, node: n };
-        view = built;
-        mount();
-        backEl.hidden = false;
-        blankEl.hidden = true;
-        fit();
-        select(built.rootId, false);
-        note();
-        return;
-      }
+    if (focus) { select(n.id, false); return; }
+    // The pilot's module page: a module folder opens whole, its own files and their
+    // links. A file opens the neighbourhood the pilot's focus page drew.
+    if (level === 'modules' && n.key) {
+      var whole = moduleOf(n.key);
+      if (whole) { enter(whole, { level: level, module: n.key }); return; }
     }
+    var built = focusOf(view, n.id);
+    if (built) { enter(built, { level: level, node: n }); return; }
     select(n.id, false);
   }
 
@@ -1227,6 +1358,17 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 
   tabs.forEach(function (tab) {
     tab.addEventListener('click', function () { show(tab.getAttribute('data-view')); });
+  });
+
+  // The report is the other half of the same page: the tables behind the picture.
+  var reportTab = document.getElementById('reportTab');
+  var reportEl = document.getElementById('report');
+  reportTab.addEventListener('click', function () {
+    var on = reportEl.hidden;
+    reportEl.hidden = !on;
+    stage.hidden = on;
+    reportTab.setAttribute('aria-selected', String(on));
+    if (!on) show(level);
   });
 
   window.addEventListener('resize', function () {

@@ -1,6 +1,7 @@
-// Requirement 4.4 (every analyzer with its status and the reason of a failing one)
-// and 9.1/9.2/9.3 (offline with no external reference, the four blocks present, and
-// a byte-identical render with no timestamp or machine path).
+// The human page: one self-contained document that carries both halves of the slice.
+// These tests hold the offline contract (no external reference), the one-page promise
+// (the tables and the graph live in the same file, in the pilot's palette), the
+// content of every block, and the promise that the same slice renders byte-identical.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,25 +11,28 @@ import pkg from '../package.json' with { type: 'json' };
 import { render } from '../src/consumers/html.js';
 import { sampleSlice } from './fixtures/slice-sample.js';
 
-test('the page names the library version it was written by', () => {
+test('the page references no http or https resource', () => {
+  const html = render(sampleSlice);
+  assert.ok(!/https?:\/\//i.test(html), 'no external url');
+  assert.ok(!/<link/i.test(html), 'no stylesheet link');
+  assert.ok(!/<script[^>]*\bsrc=/i.test(html), 'no external script');
+});
+
+test('the page names the version it was written by', () => {
   const html = render(sampleSlice);
   assert.ok(html.includes(`<span class="ver">${pkg.version}</span>`), 'the h1 carries the version');
   assert.equal((html.match(/class="ver"/g) ?? []).length, 1, 'once, in the title');
 });
 
-test('the page references no http or https resource and carries no script', () => {
+test('the report and the graph are one document in the pilot palette', () => {
   const html = render(sampleSlice);
-  assert.ok(!/https?:\/\//i.test(html), 'no external url');
-  assert.ok(!/<script/i.test(html), 'no script tag');
-});
-
-test('the four blocks are present with the expected content', () => {
-  const html = render(sampleSlice);
-  for (const marker of ['id="files"', 'id="cycles"', 'id="clones"', 'id="analyzers"']) {
+  for (const marker of ['<section id="counts">', '<section id="files">', '<section id="cycles">', '<section id="clones">', '<section id="analyzers">']) {
     assert.ok(html.includes(marker), `block ${marker}`);
   }
-  assert.ok(html.includes('src/a.ts'), 'a file row');
-  assert.ok(html.includes('src/c.py'), 'another file row');
+  assert.ok(html.includes('<script type="application/json" id="data">'), 'the graph payload is in the same file');
+  assert.ok(html.includes('id="gl"'), 'the graph stage is in the same file');
+  assert.ok(/--bg:#0f1216/.test(html), 'the pilot palette');
+  assert.ok(html.includes('codetriage'), 'one title for one page');
 });
 
 test('every analyzer is listed with its status, and a failing one carries its reason', () => {

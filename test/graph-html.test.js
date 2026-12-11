@@ -135,7 +135,7 @@ test('focus narrows to depth 2 and announces its cap', () => {
 
 test('the tangle toggle exists and starts off', () => {
   const html = render(sampleSlice);
-  assert.match(html, /id="onlyBad"[^>]*>tangle</, 'the pilot\'s toggle is there');
+  assert.match(html, /id="onlyBad"[^>]*>only problematic</, 'the pilot\'s toggle is there');
   assert.ok(!/id="onlyBad"[^>]*class="[^"]*\bon\b/.test(html), 'not switched on in the markup');
   assert.match(html, /\bonlyBad = false\b/, 'the state starts off');
 });
