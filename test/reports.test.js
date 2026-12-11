@@ -166,6 +166,19 @@ test('problems of each kind answers the true total and truncates the list to n',
   assert.deepEqual(unmeasured.files[0].missing.includes('dup_lines'), true);
 });
 
+test('a duplicate hotspot carries duplicated lines: a measured zero and an unmeasured row are not hotspots', () => {
+  const files = [
+    { ...filesOf('src/zero.ts')[0], dup_lines: 0 },
+    { ...filesOf('src/absent.ts')[0], dup_lines: null },
+    { ...filesOf('src/dup.ts')[0], dup_lines: 10 },
+  ];
+  const slice = { schema: 'metrics/v1', files, edges: [], cycles: [], clones: [] };
+
+  const hotspots = payloadOf({ report: 'problems', kind: 'duplicate_hotspot' }, slice);
+  assert.equal(hotspots.total, 1, 'the total counts exactly the rows the list keeps');
+  assert.deepEqual(hotspots.files.map((file) => file.path), ['src/dup.ts'], 'only the file carrying duplicated lines');
+});
+
 test('cycle_member names the group and its size', () => {
   const slice = {
     ...sampleSlice,

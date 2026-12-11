@@ -661,8 +661,10 @@ function problemsReport(slice, params, runtime) {
       .map((file) => ({ path: file.path, long_method: file.long_method }));
   } else if (kind === 'duplicate_hotspot') {
     const pairs = clonePairsPerFile(slice.clones);
+    // A hotspot carries duplicated lines; a measured zero is not one, and neither is a
+    // file no clone pair touches. `total` below counts exactly these rows.
     rows = files
-      .filter((file) => typeof file.dup_lines === 'number')
+      .filter((file) => typeof file.dup_lines === 'number' && file.dup_lines > 0)
       .sort((a, b) => b.dup_lines - a.dup_lines || compareBytes(a.path, b.path))
       .map((file) => ({ path: file.path, dup_lines: file.dup_lines, clone_pairs: pairs.get(file.path) ?? 0 }));
   } else {
